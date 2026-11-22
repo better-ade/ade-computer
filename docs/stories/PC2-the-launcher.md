@@ -40,6 +40,22 @@ nothing from the host unless the owner names it.
   images.") would take this story past ten criteria, so they are story PC3 (`PC3-task-computers-and-saved-images.md`).
   Per project stays the default shape here.
 
+## Fix round (2026-11-22, the adversarial review)
+- AC3: `--project` is checked by identity (`-ef`), not by text, so `/USERS/<name>` no longer passes on macOS; it also
+  refuses a folder that is or holds the launcher's store, `~/.ssh`, `~/.docker`, `~/.config`, `~/.gnupg`, `~/.aws`,
+  `~/.claude*`, the Docker socket's folder or a system folder, for `$HOME` and the account's recorded home, and a path
+  with a control character. The run's arguments are asserted as an exact list.
+- AC2: each computer has its own network, `ade-computer-<name>-net`, so computers cannot reach each other. A computer
+  can still reach the internet and, on Docker Desktop, services on the host that listen on localhost, including other
+  computers' desktop ports: README and contract say so in "What a computer can reach". Closing that route is not built.
+- AC4: the password is made from bounded reads (a parent that ignores SIGPIPE made it hang); each folder level the
+  launcher uses is checked for a link or a file before anything is made.
+- AC5, AC7: `stop`, `rm` and `shell` act only on a computer this launcher made (its folder here, its container's name
+  label); a stopped computer given options says it keeps the ones it was made with; a failed `docker run` leaves no
+  container or network; `rm`'s question can be answered only at the terminal (no environment override; tested through
+  a real pseudo-terminal, and the suite runs the launcher with no controlling terminal, so it behaves the same at a
+  terminal and in CI). Labels and paths are printed without control characters.
+
 ## Out of scope
 `ade computer` in ade-cli (a later story there, calling this script). Cloud machines. Copying a Claude login into a
 computer (the owner signs in inside it).

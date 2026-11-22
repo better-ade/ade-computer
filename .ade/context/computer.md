@@ -51,23 +51,43 @@ breaking change and needs a new major version.
   folder, option, `rm` without a terminal and without `--yes`); 3 Docker missing or not running (one line on stderr);
   4 no such computer.
 - **Names:** a computer's name is `[a-z0-9][a-z0-9-]{0,30}`. Container `ade-computer-<name>`, home volume
-  `ade-computer-<name>-home`, hostname `<name>`.
+  `ade-computer-<name>-home`, network `ade-computer-<name>-net` (made at `up`, labelled `ade-computer.name`, removed with
+  the container), hostname `<name>`.
+- **Ownership:** `stop`, `rm` and `shell` act only on a computer this launcher made: its folder
+  `~/.config/ade/computers/<name>/` (the host-side record) exists and, when its container exists, the container's
+  `ade-computer.name` label is `<name>`. Otherwise exit 4, and nothing is touched.
 - **Labels** on the container: `ade-computer.name`, `ade-computer.port` (the host port), `ade-computer.project` (the
   shared folder's real path, or empty), `ade-computer.image`. `list` and port choice read them.
 - **Address:** `http://127.0.0.1:<port>/`, the port the first free one from 6080 to 6179 that no other computer has,
   chosen once and kept across restarts. Published as `-p 127.0.0.1:<port>:6080` only.
 - **Password:** `~/.config/ade/computers/<name>/password` (folder 0700; file 0600, 24 random letters and digits),
-  mounted read-only at `/run/ade-computer/password` with `ADE_COMPUTER_PASSWORD_FILE` naming that path. On a Linux host
+  mounted read-only at `/run/ade-computer/password` with `ADE_COMPUTER_PASSWORD_FILE` naming that path, and
+  `ADE_COMPUTER_ORIGINS=http://127.0.0.1:<port> http://localhost:<port>`. Every folder level the launcher uses is checked
+  (no link, no file) before it is made or changed. The password is made from bounded reads of `/dev/urandom` (it does
+  not depend on SIGPIPE). On a Linux host
   whose user is not uid 1000 the file is 0640 and the container gets `--group-add <this user's gid>` so `ade` can read
   it (the 0700 folder still keeps every other user out). Removed by `rm` (not by `rm --keep-home`).
-- **Given to a computer:** its home volume, its password file, the `--project` folder (at
+- **Given to a computer:** its home volume, its own network, its password file, the `--project` folder (at
   `/home/ade/Project/<its name>`) if named, `--cpus` (default 2), `--memory` (default 4g), `--shm-size 1g`,
-  `--restart unless-stopped`. Never `--privileged`, the Docker socket, `--pid=host`, `--cap-add`, the host network, or
-  another host folder.
+  `--restart unless-stopped`. Never `--privileged`, the Docker socket, `--pid=host`, `--cap-add`, `--network host`, or
+  another host folder. A project is refused when it is, or holds (compared by identity, `-ef`), a home (`$HOME` and
+  the account's recorded home), the store, `~/.config`, `~/.ssh`, `~/.docker`, `~/.gnupg`, `~/.aws`, `~/.claude*`, the
+  Docker socket's folder, `/`, `/etc`, `/run`, `/var/run`, `/var`, `/private/var`, `/private/etc`, `/Library`, `/System`,
+  `/usr`, `/bin` or `/sbin`, or its path has a control character. A failed `docker run` leaves no container or network.
 - **Default image:** `ghcr.io/better-ade/ade-computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
   change it; a local build: `--image ade-computer:dev`).
-- **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command); `ADE_COMPUTER_TEST=1` with
-  `ADE_COMPUTER_TEST_TTY` (a file standing in for the terminal's answer; tests only).
+- **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command). Nothing in the environment can
+  answer `rm`'s question: it is asked at `/dev/tty`, or `--yes` is given. Labels and paths are printed without control
+  characters.
+
+## What a computer can reach
+- The internet. On Docker Desktop, services on this machine that listen on localhost (`host.docker.internal`),
+  including the other computers' desktop ports, where the desktop password is the only barrier; on Linux, services on
+  this machine that listen on every interface or on Docker's bridge.
+- Not other computers directly (one network each).
+- The desktop port is published on the host's 127.0.0.1 only; VNC checks only the first 8 characters of the password;
+  no part slows down or locks out wrong guesses; noVNC's Origin check stops other web pages, not other programs.
+- Full isolation from the host is not built; closing the host route is a later decision for the owner.
 
 ## Drivers (later: a cloud computer)
 The launcher's Docker calls are the `drv_*` functions in `bin/ade-computer`. A second driver (a cloud desktop, later)

@@ -5,15 +5,21 @@
 #        start (or restart) the computer and print its desktop's address. A new computer gets the container
 #        ade-computer-<name>, the home volume ade-computer-<name>-home, its own random desktop password in
 #        ~/.config/ade/computers/<name>/password (folder 0700, file 0600; mounted read-only into the container as a
-#        file, never on a command line or in its environment) and its own free port on 127.0.0.1. It is given nothing
-#        else of this machine: no host folder but the one --project names (at /home/ade/Project/<its name>), no
-#        Docker socket, no extra privilege, no host network. Limits: --cpus 2 --memory 4g unless given.
+#        file, never on a command line or in its environment), its own Docker network ade-computer-<name>-net (so
+#        computers cannot reach each other) and its own free port on 127.0.0.1. No host folder but the one --project
+#        names (at /home/ade/Project/<its name>; never one that is or holds a home, the launcher's store, a folder of
+#        keys or a system folder), no Docker socket, no extra privilege. It can reach the internet and, on Docker
+#        Desktop, services on this machine that listen on localhost (README: What a computer can reach). Limits:
+#        --cpus 2 --memory 4g unless given.
 #        On a running computer up changes nothing and prints its address; on a stopped one it starts it, same home.
+#        Either way a computer keeps the options it was made with.
 #   list                 every computer, running or stopped: its state, project, address and age; never a password
 #   open <name>          the address and where its password is kept; at a terminal on a machine with a desktop, it
 #                        opens the address in the browser too
 #   shell <name>         a login shell in the computer, as ade
 #   stop <name>          stop it (its home and everything installed stay)
+#   (stop, rm and shell act only on a computer this launcher made: its container's name label matches and its folder
+#   ~/.config/ade/computers/<name>/ is here; anything else is "no such computer", exit 4)
 #   rm <name> [--keep-home] [--yes]
 #                        remove it: asks first, saying its home volume and everything in it will be deleted
 #                        (--keep-home keeps the volume); without a terminal it refuses unless --yes is given
@@ -34,12 +40,15 @@ DOCKER="${ADE_COMPUTER_DOCKER:-docker}"
 
 say() { echo "$PROG: $*"; }
 die() { echo "$PROG: $2" >&2; exit "$1"; }
-usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { awk 'NR < 3 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" >&2; exit 2; }
+# clean <text>: the text without control characters, for printing a label or a path
+clean() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
 
 valid_name() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
 need_name() { valid_name "${1:-}" || die 2 "a name is 1 to 31 of a-z, 0-9 and -, starting with a letter or digit: '${1:-}' is not"; }
 ctr() { printf 'ade-computer-%s' "$1"; }
 vol() { printf 'ade-computer-%s-home' "$1"; }
+net() { printf 'ade-computer-%s-net' "$1"; }
 pwdir() { printf '%s/%s' "$CONF" "$1"; }
 
 # --- the Docker driver: what every driver provides -------------------------------------------------------------
@@ -54,7 +63,9 @@ drv_home_exists() { "$DOCKER" volume inspect "$(vol "$1")" > /dev/null 2>&1; }
 drv_used_ports() { "$DOCKER" ps -a --filter label=ade-computer.name --format '{{.Label "ade-computer.port"}}' 2> /dev/null; }
 drv_start() { "$DOCKER" start "$(ctr "$1")" > /dev/null; }
 drv_stop() { "$DOCKER" stop -t 20 "$(ctr "$1")" > /dev/null; }
-drv_remove() { "$DOCKER" rm -f "$(ctr "$1")" > /dev/null; }
+# drv_remove: the container, then its own network (a computer made before networks had none: nothing to remove)
+drv_remove() { "$DOCKER" rm -f "$(ctr "$1")" > /dev/null || return 1
+  ! "$DOCKER" network inspect "$(net "$1")" > /dev/null 2>&1 || "$DOCKER" network rm "$(net "$1")" > /dev/null; }
 drv_remove_home() { "$DOCKER" volume rm "$(vol "$1")" > /dev/null; }
 drv_logs() { "$DOCKER" logs --tail 5 "$(ctr "$1")" 2>&1; }
 drv_shell() { local t=-i; [ -t 0 ] && [ -t 1 ] && t=-it; exec "$DOCKER" exec "$t" -u ade -w /home/ade "$(ctr "$1")" bash -l; }
@@ -62,17 +73,24 @@ drv_shell() { local t=-i; [ -t 0 ] && [ -t 1 ] && t=-it; exec "$DOCKER" exec "$t
 drv_list() { "$DOCKER" ps -a --filter label=ade-computer.name \
   --format '{{.Label "ade-computer.name"}}	{{.State}}	{{.Label "ade-computer.port"}}	{{.RunningFor}}	{{.Label "ade-computer.project"}}'; }
 # drv_create <name> <image> <port> <cpus> <memory> <password file> [<project dir>]: the container, started
-drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="${7:-}" a
+# (its own network first, so it shares none with another computer; a run that fails leaves no container behind)
+drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="${7:-}" a made=0
+  if ! "$DOCKER" network inspect "$(net "$n")" > /dev/null 2>&1; then
+    "$DOCKER" network create --label "ade-computer.name=$n" "$(net "$n")" > /dev/null || return 1; made=1; fi
   a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart unless-stopped
      --label "ade-computer.name=$n" --label "ade-computer.port=$port" --label "ade-computer.project=$proj"
-     --label "ade-computer.image=$img"
+     --label "ade-computer.image=$img" --network "$(net "$n")"
      --mount "type=volume,src=$(vol "$n"),dst=/home/ade"
      --mount "type=bind,src=$pw,dst=$IN_PW,readonly" -e "ADE_COMPUTER_PASSWORD_FILE=$IN_PW"
+     -e "ADE_COMPUTER_ORIGINS=http://127.0.0.1:$port http://localhost:$port"
      -p "127.0.0.1:$port:6080" --cpus "$cpus" --memory "$mem" --shm-size 1g)
   [ -z "$proj" ] || a+=(--mount "type=bind,src=$proj,dst=/home/ade/Project/$(basename "$proj")")
   # a host that is not uid 1000 (Linux): the password file is 0640 and the container's ade gets this user's group
   [ "$PW_GROUP" = "" ] || a+=(--group-add "$PW_GROUP")
-  "$DOCKER" "${a[@]}" -- "$img" > /dev/null
+  "$DOCKER" "${a[@]}" -- "$img" > /dev/null && return 0
+  "$DOCKER" rm -f "$(ctr "$n")" > /dev/null 2>&1
+  [ "$made" = 0 ] || "$DOCKER" network rm "$(net "$n")" > /dev/null 2>&1
+  return 1
 }
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -80,12 +98,21 @@ drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="
 # reads it as its owner when this user is uid 1000, else through this user's own group (file 0640, folder 0700)
 PW_GROUP=""; PW_MODE=600
 if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 1000 ]; then PW_GROUP="$(id -g)"; PW_MODE=640; fi
-make_password() { local d f m="$PW_MODE"; d="$(pwdir "$1")"; f="$d/password"
-  ( umask 077; mkdir -p "$d" ) || die 1 "cannot make $d"
+# safe_dir <path>: one folder level the launcher uses, made 0700 when missing; a link or a file there is refused before
+# anything is made or changed
+safe_dir() { [ ! -L "$1" ] || die 1 "$1 is a link; the launcher keeps passwords only in real folders (remove the link)"
+  if [ -e "$1" ]; then [ -d "$1" ] || die 1 "$1 is not a folder; remove it"
+  else ( umask 077; mkdir "$1" ) || die 1 "cannot make $1"; fi; }
+make_password() { local d f m="$PW_MODE" x; d="$(pwdir "$1")"; f="$d/password"
+  for x in "$HOME/.config" "$HOME/.config/ade" "$CONF" "$d"; do safe_dir "$x"; done
+  [ ! -L "$f" ] || die 1 "$f is a link; remove it"
+  [ ! -e "$f" ] || [ -f "$f" ] || die 1 "$f is not a file; remove it"
   chmod 700 "$d" || die 1 "cannot make $d private"
-  [ ! -L "$d" ] && [ ! -L "$f" ] || die 1 "$d or its password is a link; remove it"
   if [ ! -s "$f" ]; then
-    ( umask 077; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2> /dev/null | head -c 24 > "$f" ) || die 1 "cannot write $f"
+    # letters and digits only (nothing x11vnc or a shell reads specially); bounded reads, so it never waits on a
+    # SIGPIPE that a parent process may have switched off
+    ( umask 077; p=""; while [ "${#p}" -lt 24 ]; do p="$p$(head -c 96 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')"; done
+      printf '%s' "${p:0:24}" > "$f" ) || die 1 "cannot write $f"
     [ "$(wc -c < "$f" | tr -d ' ')" = 24 ] || die 1 "cannot make a password in $f"
   fi
   chmod "$m" "$f" || die 1 "cannot set the mode of $f"
@@ -97,7 +124,7 @@ free_port() { local p used; used=" $(drv_used_ports | tr '\n' ' ') "
     case "$used" in *" $p "*) ;; *) port_busy "$p" || { echo "$p"; return 0; } ;; esac
     p=$((p + 1)); done
   return 1; }
-address() { printf 'http://127.0.0.1:%s/' "$(drv_label "$1" port)"; }
+address() { printf 'http://127.0.0.1:%s/' "$(clean "$(drv_label "$1" port)")"; }
 show() { say "$1 is up: $(address "$1")"
   echo "  password: $(pwdir "$1")/password (type it in the desktop's password box)"; }
 wait_healthy() { local i=0 s
@@ -107,16 +134,45 @@ wait_healthy() { local i=0 s
     sleep 1; i=$((i + 1)); done
   die 1 "$1 did not turn healthy in 3 minutes; ade-computer list shows it, docker logs $(ctr "$1") says why"
 }
-# check_project <dir>: prints its real path; refuses /, the home folder, a parent of it, a folder that does not exist
-check_project() { local d r h
-  [ -n "$1" ] && [ -d "$1" ] || die 2 "--project: '$1' is not a folder that exists"
-  r="$(cd "$1" 2> /dev/null && pwd -P)" || die 2 "--project: cannot enter '$1'"
-  h="$(cd "$HOME" 2> /dev/null && pwd -P)" || h="$HOME"
-  [ "$r" != / ] || die 2 "--project: / is refused; name the project's own folder"
-  [ "$r" != "$h" ] || die 2 "--project: your home folder is refused; name the project's own folder"
-  case "$h/" in "$r"/*) die 2 "--project: $r holds your home folder; name the project's own folder" ;; esac
-  case "$r" in *,*|*\"*|*"
-"*) die 2 "--project: a folder whose path has a comma, a quote or a line break is refused" ;; esac
+# account_home: this account's home as the system records it (dscl on macOS, getent on Linux); empty when unknown
+account_home() { case "$(uname -s)" in
+    Darwin) dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2> /dev/null | sed -n 's/^NFSHomeDirectory: //p' ;;
+    *) getent passwd "$(id -un)" 2> /dev/null | cut -d: -f6 ;; esac; }
+# docker_sock_dir: the folder of the Docker socket this machine uses (DOCKER_HOST, else /var/run/docker.sock), links
+# followed; no Docker call (a project is checked before Docker is)
+docker_sock_dir() { local p t n=0
+  case "${DOCKER_HOST:-}" in unix://*) p="${DOCKER_HOST#unix://}" ;; *) p=/var/run/docker.sock ;; esac
+  while [ -L "$p" ] && [ "$n" -lt 20 ]; do t="$(readlink "$p")"; case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac; n=$((n + 1)); done
+  dirname "$p"; }
+# protected: every folder a project must not be or hold, one per line: the homes, the launcher's store and the folders
+# of keys in each, the Docker socket's folder, and the system's folders
+protected() { local h k
+  for h in "$HOME" "$(account_home)"; do
+    [ -n "$h" ] || continue
+    printf '%s\n' "$h" "$h/.config/ade/computers" "$h/.config/ade" "$h/.config" "$h/.ssh" "$h/.docker" "$h/.gnupg" "$h/.aws"
+    for k in "$h"/.claude*; do [ -e "$k" ] && printf '%s\n' "$k"; done
+  done
+  printf '%s\n' "$CONF" "$(docker_sock_dir)" / /etc /run /var/run /var /private/var /private/etc /Library /System /usr /bin /sbin; }
+# check_project <dir>: prints its real path. Refused: a path with a control character; a folder that does not exist;
+# one that is, or holds, a protected folder. Compared by identity (-ef), not by text: on macOS /USERS/me is /Users/me.
+check_project() { local d="$1" r p a
+  [ "$(clean "$d")" = "$d" ] || die 2 "--project: a path with a control character is refused"
+  [ -n "$d" ] || die 2 "--project: '' is not a folder that exists"
+  case "$d" in /*) ;; *) d="./$d" ;; esac
+  [ -d "$d" ] || die 2 "--project: '$1' is not a folder that exists"
+  r="$(CDPATH= cd -P -- "$d" 2> /dev/null && pwd -P)" || die 2 "--project: cannot enter '$1'"
+  [ "$(clean "$r")" = "$r" ] || die 2 "--project: its real path has a control character; refused"
+  case "$r" in *,*|*\"*) die 2 "--project: a folder whose path has a comma or a quote is refused" ;; esac
+  while IFS= read -r p; do
+    a="$p"
+    while :; do
+      [ -e "$a" ] && [ "$r" -ef "$a" ] && die 2 "--project: $r is, or holds, $p, which a computer is never given; name the project's own folder"
+      [ "$a" = / ] || [ "$a" = . ] && break
+      a="$(dirname "$a")"
+    done
+  done <<EOF2
+$(protected)
+EOF2
   echo "$r"; }
 
 cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" opts=0 s port
@@ -136,15 +192,17 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
   drv_ready
   s="$(drv_state "$name")"
   case "$s" in
-    running) [ "$opts" = 0 ] || say "$name is already running; its options stay as they are (rm it and up it again to change them)"
+    running) [ "$opts" = 0 ] || say "$name is already running and keeps the options it was made with (rm it and up it again to change them)"
       show "$name"; return 0 ;;
     "") ;;
-    *) say "starting $name (its home is kept)"; make_password "$name"
+    *) owned "$name"
+      [ "$opts" = 0 ] || say "$name keeps the options it was made with; the ones given now are not used (rm it and up it again to change them)"
+      say "starting $name (its home is kept)"; make_password "$name"
       drv_start "$name" || die 1 "docker could not start $(ctr "$name")"; wait_healthy "$name"; show "$name"; return 0 ;;
   esac
   make_password "$name"
   port="$(free_port)" || die 1 "no free port on 127.0.0.1 from $PORT_FIRST to $PORT_LAST"
-  say "starting $name from $img on 127.0.0.1:$port$([ -z "$proj" ] || echo ", sharing $proj")"
+  say "starting $name from $(clean "$img") on 127.0.0.1:$port$([ -z "$proj" ] || echo ", sharing $(clean "$proj")")"
   drv_create "$name" "$img" "$port" "$cpus" "$mem" "$(pwdir "$name")/password" "$proj" || die 1 "docker could not start $(ctr "$name")"
   wait_healthy "$name"; show "$name"
 }
@@ -154,10 +212,15 @@ cmd_list() { local n s p port age
   printf '%-20s %-9s %-28s %-24s %s\n' NAME STATE ADDRESS PROJECT AGE
   drv_list | while IFS='	' read -r n s port age p; do
     [ -n "$n" ] || continue
+    n="$(clean "$n")"; s="$(clean "$s")"; port="$(clean "$port")"; age="$(clean "$age")"; p="$(clean "$p")"
     printf '%-20s %-9s %-28s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${p:--}" "$age"
   done; }
 
 need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
+# owned <name>: a computer this launcher made: its folder (the host-side record) is here and, when its container
+# exists, the container's name label is that name; anything else is no computer of ours (exit 4)
+owned() { [ -d "$(pwdir "$1")" ] && [ ! -L "$(pwdir "$1")" ] || die 4 "there is no computer $1 made by this launcher here (no $(pwdir "$1"))"
+  [ -z "$(drv_state "$1")" ] || [ "$(drv_label "$1" name)" = "$1" ] || die 4 "the container $(ctr "$1") was not made by this launcher for $1; not touched"; }
 
 cmd_open() { local a; [ $# = 1 ] || usage; need_computer "$1"
   a="$(address "$1")"
@@ -169,25 +232,23 @@ cmd_open() { local a; [ $# = 1 ] || usage; need_computer "$1"
     fi
   fi; }
 
-cmd_shell() { [ $# = 1 ] || usage; need_computer "$1"
+cmd_shell() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
   [ "$(drv_state "$1")" = running ] || die 1 "$1 is not running; ade-computer up $1 starts it"
   drv_shell "$1"; }
 
-cmd_stop() { [ $# = 1 ] || usage; need_computer "$1"
+cmd_stop() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
   drv_stop "$1" || die 1 "docker could not stop $(ctr "$1")"; say "$1 is stopped; its home is kept (ade-computer up $1 starts it again)"; }
 
-# ask <question>: yes only for "yes" typed at the terminal. Tests (ADE_COMPUTER_TEST=1 only) stand a file in for the
-# terminal's answer (ADE_COMPUTER_TEST_TTY) and see the question on stderr.
-TTY=/dev/tty; TTY_OUT=/dev/tty
-if [ "${ADE_COMPUTER_TEST:-}" = 1 ] && [ -n "${ADE_COMPUTER_TEST_TTY:-}" ]; then TTY="$ADE_COMPUTER_TEST_TTY"; TTY_OUT=/dev/stderr; fi
-ask() { local a; printf '%s ' "$1" > "$TTY_OUT"; IFS= read -r a < "$TTY" || return 1; [ "$a" = yes ]; }
-has_tty() { [ "$TTY" != /dev/tty ] || { : < /dev/tty; } 2> /dev/null; }
+# ask <question>: yes only for "yes" typed at this terminal (nothing in the environment can answer for the owner)
+ask() { local a; printf '%s ' "$1" > /dev/tty; IFS= read -r a < /dev/tty || return 1; [ "$a" = yes ]; }
+has_tty() { { : < /dev/tty; } 2> /dev/null; }
 
 cmd_rm() { local name="${1:-}" keep=0 yes=0 what
   need_name "$name"; shift
   while [ $# -gt 0 ]; do case "$1" in --keep-home) keep=1 ;; --yes) yes=1 ;; *) die 2 "rm: unknown option '$1'" ;; esac; shift; done
   drv_ready
   [ -n "$(drv_state "$name")" ] || drv_home_exists "$name" || die 4 "there is no computer $name (ade-computer list)"
+  owned "$name"
   if [ "$keep" = 1 ]; then what="Remove the computer $name? Its home volume $(vol "$name") is kept."
   else what="Remove the computer $name? Its home volume $(vol "$name") and everything in it will be deleted."; fi
   if [ "$yes" = 0 ]; then
