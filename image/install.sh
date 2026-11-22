@@ -123,7 +123,9 @@ install_apps() { local t="$1"
     dpkg -i --force-confdef --force-confold "$t/ade-terminal.deb"; done_ "ade-terminal-$ADE_TERMINAL_VERSION"; fi
   [ "$ARCH" = amd64 ] || say "the ADE terminal is not installed: better-ade/ade-terminal has no Linux $ARCH build"
   # (dpkg -i, not apt: their dependencies are in packages.txt already, and a missing one fails here)
-  entry code "Visual Studio Code" "/usr/share/code/code --password-store=basic %F" vscode "Development;IDE;"
+  # VS Code without Electron's own sandbox (Docker's default seccomp refuses its namespaces on a Linux kernel; the
+  # computer is the wall, as for Chromium) and without a keyring (there is none: basic password store)
+  entry code "Visual Studio Code" "/usr/share/code/code --no-sandbox --password-store=basic %F" vscode "Development;IDE;"
   entry putty "PuTTY" "putty" putty "Network;RemoteAccess;"
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
   entry sqlitebrowser "DB Browser for SQLite" "sqlitebrowser %f" sqlitebrowser "Development;Database;"
