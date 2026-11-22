@@ -3,12 +3,12 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: the image (PC1) is built; the launcher (PC2) is next. See `docs/stories/`.
+Status: the image (PC1) and the launcher (PC2) are built. See `docs/stories/`.
 
 | Part | What it is |
 |---|---|
 | **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
-| **Launcher** | `bin/ade-computer up <name>` starts a computer; `list`, `open`, `shell`, `stop`, `rm` manage them; several can run at once (PC2) |
+| **Launcher** | `bin/ade-computer up <name>` starts a computer; `list`, `open`, `shell`, `stop`, `rm` manage them; several can run at once |
 
 What a computer is not given: your home folder, your keys, the Docker socket, or a port anyone else can reach.
 A project folder is shared with it only when you name one.
@@ -19,7 +19,7 @@ A project folder is shared with it only when you name one.
 docker build -t ade-computer image
 ```
 
-Until the launcher exists, start one computer by hand. The desktop password is a file (at least 8 characters) that
+The launcher (below) does all this for you. By hand: the desktop password is a file (at least 8 characters) that
 only the container reads; the desktop is published on `127.0.0.1` only:
 
 ```
@@ -90,6 +90,39 @@ package (it never changes the package's visibility). To pull it, sign in to the 
 docker login ghcr.io -u <your GitHub user>
 docker pull ghcr.io/better-ade/ade-computer:0.1.0
 ```
+
+## The launcher
+
+`bin/ade-computer` starts and manages computers, one container each. It runs on macOS (bash 3.2) and Linux, and needs
+only Docker.
+
+```
+bin/ade-computer up web --image ade-computer:dev                   # a computer named web, from your local build
+bin/ade-computer up shop --project ~/Project/shop --image ade-computer:dev   # shares that one folder, nothing else
+bin/ade-computer list                                              # every computer: state, address, project, age
+bin/ade-computer open web                                          # its address and where its password is
+bin/ade-computer shell web                                         # a terminal in it, as ade
+bin/ade-computer stop web                                          # stopped; its home and installs are kept
+bin/ade-computer rm web                                            # asks, then removes it and its home
+```
+
+Without `--image` it uses `ghcr.io/better-ade/ade-computer:<this version>` (private: `docker login ghcr.io` first; see
+above) or `ADE_COMPUTER_IMAGE`.
+
+Each computer gets:
+- its own container `ade-computer-<name>` and home volume `ade-computer-<name>-home` (kept until `rm`; `rm --keep-home`
+  keeps it for a later `up`);
+- its own random desktop password in `~/.config/ade/computers/<name>/password` (folder 0700, file 0600), handed to the
+  container as a read-only file, never on a command line or in its environment, and never printed: open the file to
+  copy it;
+- its own port on `127.0.0.1` (the first free one from 6080), kept across restarts: `http://127.0.0.1:<port>/`;
+- limits: 2 CPUs and 4 GB of memory unless `--cpus` and `--memory` say otherwise.
+
+It is given nothing else of your machine: no other folder, no Docker socket, no extra privilege, no host network.
+`--project` refuses `/`, your home folder, any folder that holds your home folder, and a folder that does not exist.
+`up` on a running computer changes nothing and prints its address; on a stopped one it starts it again, same home.
+
+Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing or not running; 4 no such computer.
 
 ## Checks
 

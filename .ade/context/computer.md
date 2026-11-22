@@ -32,3 +32,42 @@ breaking change and needs a new major version.
   `sudo bash image/install.sh --tools`, and `--desktop` only where the machine has no desktop of its own. It reads
   `image/packages.txt` (sections `[tools]`, `[desktop]`) and `image/versions.env`, asks nothing, is safe to run again,
   and never removes a user (`ade` is uid 1000 when free, else the next free uid).
+
+## The launcher (PC2): `bin/ade-computer`
+- **Commands:** `up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`, `open <name>`,
+  `shell <name>`, `stop <name>`, `rm <name> [--keep-home] [--yes]`. `ade computer` in ade-cli will call this script.
+- **Exit codes:** 0 done; 1 Docker failed (or the computer did not turn healthy); 2 usage, or an input refused (name,
+  folder, option, `rm` without a terminal and without `--yes`); 3 Docker missing or not running (one line on stderr);
+  4 no such computer.
+- **Names:** a computer's name is `[a-z0-9][a-z0-9-]{0,30}`. Container `ade-computer-<name>`, home volume
+  `ade-computer-<name>-home`, hostname `<name>`.
+- **Labels** on the container: `ade-computer.name`, `ade-computer.port` (the host port), `ade-computer.project` (the
+  shared folder's real path, or empty), `ade-computer.image`. `list` and port choice read them.
+- **Address:** `http://127.0.0.1:<port>/`, the port the first free one from 6080 to 6179 that no other computer has,
+  chosen once and kept across restarts. Published as `-p 127.0.0.1:<port>:6080` only.
+- **Password:** `~/.config/ade/computers/<name>/password` (folder 0700; file 0600, 24 random letters and digits),
+  mounted read-only at `/run/ade-computer/password` with `ADE_COMPUTER_PASSWORD_FILE` naming that path. On a Linux host
+  whose user is not uid 1000 the file is 0640 and the container gets `--group-add <this user's gid>` so `ade` can read
+  it (the 0700 folder still keeps every other user out). Removed by `rm` (not by `rm --keep-home`).
+- **Given to a computer:** its home volume, its password file, the `--project` folder (at
+  `/home/ade/Project/<its name>`) if named, `--cpus` (default 2), `--memory` (default 4g), `--shm-size 1g`,
+  `--restart unless-stopped`. Never `--privileged`, the Docker socket, `--pid=host`, `--cap-add`, the host network, or
+  another host folder.
+- **Default image:** `ghcr.io/better-ade/ade-computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
+  change it; a local build: `--image ade-computer:dev`).
+- **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command); `ADE_COMPUTER_TEST=1` with
+  `ADE_COMPUTER_TEST_TTY` (a file standing in for the terminal's answer; tests only).
+
+## Drivers (later: a cloud computer)
+The launcher's Docker calls are the `drv_*` functions in `bin/ade-computer`. A second driver (a cloud desktop, later)
+provides the same, for a computer named `<name>`:
+- `drv_ready`: the driver can be used here (else one line, exit 3);
+- `drv_create`: start a new computer with its home, its password hand-off, its limits and (if named) the project;
+- `drv_start`, `drv_stop`, `drv_remove`, `drv_remove_home`: start a stopped one, stop it, remove it, remove its home;
+- `drv_state`, `drv_health`, `drv_label`: running or not, healthy or not, its recorded settings (port, project);
+- `drv_list`: every computer, one line each: name, state, address port, age, project;
+- `drv_shell`: a login shell as `ade`;
+- the desktop address (`http://127.0.0.1:<port>/` here; for a remote computer, the address the owner opens, never
+  reachable without the password) and the **password hand-off**: the password reaches the computer as a file only
+  `ade` reads, never on a command line, in an environment a status command shows, or in a saved image.
+A driver's machine is installed with `image/install.sh --tools` (and `--desktop` where it has no desktop).

@@ -8,6 +8,9 @@
   tmux, gh, gitleaks, Playwright's Chromium, bat, poppler, chafa; and the desktop apps the owner asked for: VS Code,
   the terminal, the ADE terminal (amd64 only), PuTTY, DBeaver Community, DB Browser for SQLite, psql, mysql, sqlite3.
 - `image/install.sh --tools | --desktop`: the whole installation, also for a plain Ubuntu 24.04 machine.
+- The launcher (PC2): `bin/ade-computer up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`,
+  `open`, `shell`, `stop`, `rm`: one container and home volume per computer, its own password file and its own port on
+  127.0.0.1, nothing else of the host unless a project folder is named.
 - CI builds and tests the image (linux/amd64); the release publishes both architectures to ghcr.io as a private package.
 
 ## 0.0.1

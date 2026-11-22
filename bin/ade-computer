@@ -1,0 +1,214 @@
+#!/bin/bash
+# ade-computer: start and manage ADE computers, each one container made from the ade-computer image (story PC2).
+# Contract: .ade/context/computer.md. Bash 3.2 (macOS) and Linux bash; one file; no eval.
+#   up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]
+#        start (or restart) the computer and print its desktop's address. A new computer gets the container
+#        ade-computer-<name>, the home volume ade-computer-<name>-home, its own random desktop password in
+#        ~/.config/ade/computers/<name>/password (folder 0700, file 0600; mounted read-only into the container as a
+#        file, never on a command line or in its environment) and its own free port on 127.0.0.1. It is given nothing
+#        else of this machine: no host folder but the one --project names (at /home/ade/Project/<its name>), no
+#        Docker socket, no extra privilege, no host network. Limits: --cpus 2 --memory 4g unless given.
+#        On a running computer up changes nothing and prints its address; on a stopped one it starts it, same home.
+#   list                 every computer, running or stopped: its state, project, address and age; never a password
+#   open <name>          the address and where its password is kept; at a terminal on a machine with a desktop, it
+#                        opens the address in the browser too
+#   shell <name>         a login shell in the computer, as ade
+#   stop <name>          stop it (its home and everything installed stay)
+#   rm <name> [--keep-home] [--yes]
+#                        remove it: asks first, saying its home volume and everything in it will be deleted
+#                        (--keep-home keeps the volume); without a terminal it refuses unless --yes is given
+# Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
+# as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
+# computer. The Docker calls are the drv_* functions below (a cloud driver would provide the same ones).
+set -u
+unset ADE_COMPUTER_PASSWORD
+PROG=ade-computer
+here="$(cd "$(dirname "$0")" && pwd)"
+VERSION="$(tr -d ' \n' < "$here/../VERSION" 2> /dev/null)"
+DEFAULT_IMAGE="${ADE_COMPUTER_IMAGE:-ghcr.io/better-ade/ade-computer:${VERSION:-latest}}"
+CONF="$HOME/.config/ade/computers"
+PORT_FIRST=6080; PORT_LAST=6179
+IN_PW=/run/ade-computer/password
+# the docker command (ADE_COMPUTER_DOCKER: another path to it, such as a test's fake)
+DOCKER="${ADE_COMPUTER_DOCKER:-docker}"
+
+say() { echo "$PROG: $*"; }
+die() { echo "$PROG: $2" >&2; exit "$1"; }
+usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+valid_name() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
+need_name() { valid_name "${1:-}" || die 2 "a name is 1 to 31 of a-z, 0-9 and -, starting with a letter or digit: '${1:-}' is not"; }
+ctr() { printf 'ade-computer-%s' "$1"; }
+vol() { printf 'ade-computer-%s-home' "$1"; }
+pwdir() { printf '%s/%s' "$CONF" "$1"; }
+
+# --- the Docker driver: what every driver provides -------------------------------------------------------------
+drv_ready() {
+  command -v "$DOCKER" > /dev/null 2>&1 || die 3 "Docker is not installed; install Docker Desktop (macOS) or Docker Engine (Linux) first"
+  "$DOCKER" info > /dev/null 2>&1 || die 3 "Docker is not running; start Docker Desktop, or the docker service, then try again"
+}
+drv_state() { "$DOCKER" inspect -f '{{.State.Status}}' "$(ctr "$1")" 2> /dev/null; }          # running|exited|created|...; empty: none
+drv_health() { "$DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(ctr "$1")" 2> /dev/null; }
+drv_label() { "$DOCKER" inspect -f "{{index .Config.Labels \"ade-computer.$2\"}}" "$(ctr "$1")" 2> /dev/null; }
+drv_home_exists() { "$DOCKER" volume inspect "$(vol "$1")" > /dev/null 2>&1; }
+drv_used_ports() { "$DOCKER" ps -a --filter label=ade-computer.name --format '{{.Label "ade-computer.port"}}' 2> /dev/null; }
+drv_start() { "$DOCKER" start "$(ctr "$1")" > /dev/null; }
+drv_stop() { "$DOCKER" stop -t 20 "$(ctr "$1")" > /dev/null; }
+drv_remove() { "$DOCKER" rm -f "$(ctr "$1")" > /dev/null; }
+drv_remove_home() { "$DOCKER" volume rm "$(vol "$1")" > /dev/null; }
+drv_logs() { "$DOCKER" logs --tail 5 "$(ctr "$1")" 2>&1; }
+drv_shell() { local t=-i; [ -t 0 ] && [ -t 1 ] && t=-it; exec "$DOCKER" exec "$t" -u ade -w /home/ade "$(ctr "$1")" bash -l; }
+# drv_list: one line per computer: name <TAB> state <TAB> port <TAB> age <TAB> project (last: it may be empty)
+drv_list() { "$DOCKER" ps -a --filter label=ade-computer.name \
+  --format '{{.Label "ade-computer.name"}}	{{.State}}	{{.Label "ade-computer.port"}}	{{.RunningFor}}	{{.Label "ade-computer.project"}}'; }
+# drv_create <name> <image> <port> <cpus> <memory> <password file> [<project dir>]: the container, started
+drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="${7:-}" a
+  a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart unless-stopped
+     --label "ade-computer.name=$n" --label "ade-computer.port=$port" --label "ade-computer.project=$proj"
+     --label "ade-computer.image=$img"
+     --mount "type=volume,src=$(vol "$n"),dst=/home/ade"
+     --mount "type=bind,src=$pw,dst=$IN_PW,readonly" -e "ADE_COMPUTER_PASSWORD_FILE=$IN_PW"
+     -p "127.0.0.1:$port:6080" --cpus "$cpus" --memory "$mem" --shm-size 1g)
+  [ -z "$proj" ] || a+=(--mount "type=bind,src=$proj,dst=/home/ade/Project/$(basename "$proj")")
+  # a host that is not uid 1000 (Linux): the password file is 0640 and the container's ade gets this user's group
+  [ "$PW_GROUP" = "" ] || a+=(--group-add "$PW_GROUP")
+  "$DOCKER" "${a[@]}" -- "$img" > /dev/null
+}
+# ---------------------------------------------------------------------------------------------------------------
+
+# the password: Docker Desktop (macOS) lets the container read a 0600 file; on Linux the container's ade (uid 1000)
+# reads it as its owner when this user is uid 1000, else through this user's own group (file 0640, folder 0700)
+PW_GROUP=""; PW_MODE=600
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 1000 ]; then PW_GROUP="$(id -g)"; PW_MODE=640; fi
+make_password() { local d f m="$PW_MODE"; d="$(pwdir "$1")"; f="$d/password"
+  ( umask 077; mkdir -p "$d" ) || die 1 "cannot make $d"
+  chmod 700 "$d" || die 1 "cannot make $d private"
+  [ ! -L "$d" ] && [ ! -L "$f" ] || die 1 "$d or its password is a link; remove it"
+  if [ ! -s "$f" ]; then
+    ( umask 077; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2> /dev/null | head -c 24 > "$f" ) || die 1 "cannot write $f"
+    [ "$(wc -c < "$f" | tr -d ' ')" = 24 ] || die 1 "cannot make a password in $f"
+  fi
+  chmod "$m" "$f" || die 1 "cannot set the mode of $f"
+}
+port_busy() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+free_port() { local p used; used=" $(drv_used_ports | tr '\n' ' ') "
+  p=$PORT_FIRST
+  while [ "$p" -le "$PORT_LAST" ]; do
+    case "$used" in *" $p "*) ;; *) port_busy "$p" || { echo "$p"; return 0; } ;; esac
+    p=$((p + 1)); done
+  return 1; }
+address() { printf 'http://127.0.0.1:%s/' "$(drv_label "$1" port)"; }
+show() { say "$1 is up: $(address "$1")"
+  echo "  password: $(pwdir "$1")/password (type it in the desktop's password box)"; }
+wait_healthy() { local i=0 s
+  while [ "$i" -lt 180 ]; do
+    s="$(drv_state "$1")"; [ "$s" = running ] || { drv_logs "$1" >&2; die 1 "$1 stopped while starting ($s)"; }
+    [ "$(drv_health "$1")" = healthy ] && return 0
+    sleep 1; i=$((i + 1)); done
+  die 1 "$1 did not turn healthy in 3 minutes; ade-computer list shows it, docker logs $(ctr "$1") says why"
+}
+# check_project <dir>: prints its real path; refuses /, the home folder, a parent of it, a folder that does not exist
+check_project() { local d r h
+  [ -n "$1" ] && [ -d "$1" ] || die 2 "--project: '$1' is not a folder that exists"
+  r="$(cd "$1" 2> /dev/null && pwd -P)" || die 2 "--project: cannot enter '$1'"
+  h="$(cd "$HOME" 2> /dev/null && pwd -P)" || h="$HOME"
+  [ "$r" != / ] || die 2 "--project: / is refused; name the project's own folder"
+  [ "$r" != "$h" ] || die 2 "--project: your home folder is refused; name the project's own folder"
+  case "$h/" in "$r"/*) die 2 "--project: $r holds your home folder; name the project's own folder" ;; esac
+  case "$r" in *,*|*\"*|*"
+"*) die 2 "--project: a folder whose path has a comma, a quote or a line break is refused" ;; esac
+  echo "$r"; }
+
+cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" opts=0 s port
+  need_name "$name"; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) [ $# -ge 2 ] || usage; proj="$2"; has_proj=1; opts=1; shift 2 ;;
+      --cpus) [ $# -ge 2 ] || usage; cpus="$2"; opts=1; shift 2 ;;
+      --memory) [ $# -ge 2 ] || usage; mem="$2"; opts=1; shift 2 ;;
+      --image) [ $# -ge 2 ] || usage; img="$2"; opts=1; shift 2 ;;
+      *) die 2 "up: unknown option '$1'" ;;
+    esac; done
+  printf '%s' "$cpus" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,2})?$' && [ "$cpus" != 0 ] || die 2 "--cpus: a number such as 2 or 1.5, not '$cpus'"
+  printf '%s' "$mem" | grep -Eq '^[1-9][0-9]{0,5}[mMgG]$' || die 2 "--memory: a size such as 4g or 512m, not '$mem'"
+  printf '%s' "$img" | grep -Eq '^[a-z0-9][a-z0-9._/:@-]{0,254}$' || die 2 "--image: '$img' is not an image reference"
+  [ "$has_proj" = 0 ] || proj="$(check_project "$proj")" || exit 2
+  drv_ready
+  s="$(drv_state "$name")"
+  case "$s" in
+    running) [ "$opts" = 0 ] || say "$name is already running; its options stay as they are (rm it and up it again to change them)"
+      show "$name"; return 0 ;;
+    "") ;;
+    *) say "starting $name (its home is kept)"; make_password "$name"
+      drv_start "$name" || die 1 "docker could not start $(ctr "$name")"; wait_healthy "$name"; show "$name"; return 0 ;;
+  esac
+  make_password "$name"
+  port="$(free_port)" || die 1 "no free port on 127.0.0.1 from $PORT_FIRST to $PORT_LAST"
+  say "starting $name from $img on 127.0.0.1:$port$([ -z "$proj" ] || echo ", sharing $proj")"
+  drv_create "$name" "$img" "$port" "$cpus" "$mem" "$(pwdir "$name")/password" "$proj" || die 1 "docker could not start $(ctr "$name")"
+  wait_healthy "$name"; show "$name"
+}
+
+cmd_list() { local n s p port age
+  drv_ready
+  printf '%-20s %-9s %-28s %-24s %s\n' NAME STATE ADDRESS PROJECT AGE
+  drv_list | while IFS='	' read -r n s port age p; do
+    [ -n "$n" ] || continue
+    printf '%-20s %-9s %-28s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${p:--}" "$age"
+  done; }
+
+need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
+
+cmd_open() { local a; [ $# = 1 ] || usage; need_computer "$1"
+  a="$(address "$1")"
+  echo "$a"; echo "  password: $(pwdir "$1")/password"
+  [ "$(drv_state "$1")" = running ] || say "$1 is not running; ade-computer up $1 starts it"
+  if [ -t 1 ] || [ "${ADE_COMPUTER_OPEN:-}" = 1 ]; then
+    if [ "$(uname -s)" = Darwin ]; then open "$a"
+    elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open > /dev/null 2>&1; then xdg-open "$a" > /dev/null 2>&1 &
+    fi
+  fi; }
+
+cmd_shell() { [ $# = 1 ] || usage; need_computer "$1"
+  [ "$(drv_state "$1")" = running ] || die 1 "$1 is not running; ade-computer up $1 starts it"
+  drv_shell "$1"; }
+
+cmd_stop() { [ $# = 1 ] || usage; need_computer "$1"
+  drv_stop "$1" || die 1 "docker could not stop $(ctr "$1")"; say "$1 is stopped; its home is kept (ade-computer up $1 starts it again)"; }
+
+# ask <question>: yes only for "yes" typed at the terminal. Tests (ADE_COMPUTER_TEST=1 only) stand a file in for the
+# terminal's answer (ADE_COMPUTER_TEST_TTY) and see the question on stderr.
+TTY=/dev/tty; TTY_OUT=/dev/tty
+if [ "${ADE_COMPUTER_TEST:-}" = 1 ] && [ -n "${ADE_COMPUTER_TEST_TTY:-}" ]; then TTY="$ADE_COMPUTER_TEST_TTY"; TTY_OUT=/dev/stderr; fi
+ask() { local a; printf '%s ' "$1" > "$TTY_OUT"; IFS= read -r a < "$TTY" || return 1; [ "$a" = yes ]; }
+has_tty() { [ "$TTY" != /dev/tty ] || { : < /dev/tty; } 2> /dev/null; }
+
+cmd_rm() { local name="${1:-}" keep=0 yes=0 what
+  need_name "$name"; shift
+  while [ $# -gt 0 ]; do case "$1" in --keep-home) keep=1 ;; --yes) yes=1 ;; *) die 2 "rm: unknown option '$1'" ;; esac; shift; done
+  drv_ready
+  [ -n "$(drv_state "$name")" ] || drv_home_exists "$name" || die 4 "there is no computer $name (ade-computer list)"
+  if [ "$keep" = 1 ]; then what="Remove the computer $name? Its home volume $(vol "$name") is kept."
+  else what="Remove the computer $name? Its home volume $(vol "$name") and everything in it will be deleted."; fi
+  if [ "$yes" = 0 ]; then
+    has_tty || die 2 "rm asks first and there is no terminal to ask at; add --yes to remove $name$([ "$keep" = 1 ] || echo " and its home")"
+    ask "$what Type yes:" || { say "nothing removed"; return 0; }
+  else say "$what (--yes)"; fi
+  [ -z "$(drv_state "$name")" ] || drv_remove "$name" || die 1 "docker could not remove $(ctr "$name")"
+  if [ "$keep" = 0 ]; then
+    ! drv_home_exists "$name" || drv_remove_home "$name" || die 1 "docker could not remove $(vol "$name")"
+    rm -rf "$(pwdir "$name")"
+    say "$name is removed, with its home"
+  else say "$name is removed; its home $(vol "$name") is kept (ade-computer up $name uses it again)"; fi
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@" ;;
+  list) [ $# = 1 ] || usage; cmd_list ;;
+  open) shift; cmd_open "$@" ;;
+  shell) shift; cmd_shell "$@" ;;
+  stop) shift; cmd_stop "$@" ;;
+  rm) shift; cmd_rm "$@" ;;
+  -h|--help|help) usage ;;
+  *) usage ;;
+esac

@@ -29,6 +29,17 @@ nothing from the host unless the owner names it.
 | 8 | Default limits are set (`--cpus 2`, `--memory 4g`) and the flags change them; a missing Docker, or a Docker that is not running, gives one clear line | `up_limits_and_no_docker` |
 | 9 | With real Docker (`ADE_COMPUTER_IMAGE_TESTS=1`): two computers run side by side, each desktop answers on its own localhost port and wants its own password, and `rm` leaves nothing behind | `two_computers_real` |
 
+## Changes found while building (2026-11-22)
+- AC4, a Linux host whose user is not uid 1000 (a CI runner is 1001): the container's `ade` (uid 1000) cannot read a
+  0600 file owned by another uid. There the file is 0640 and the container gets `--group-add <the user's gid>`; the
+  folder stays 0700, so no other user of the machine can reach the file. On macOS (Docker Desktop) and on a Linux host
+  whose user is uid 1000 the file is 0600, as written. `up_password_file` checks whichever applies.
+- `open`, `shell` and `stop` have no criterion of their own; `list_no_secret` covers `open`, `up_twice` covers `stop` and
+  `shell`.
+- The owner's two additions of 2026-11-22 ("ade-computer can be used per project or per task." and "option to save
+  images.") would take this story past ten criteria, so they are story PC3 (`PC3-task-computers-and-saved-images.md`).
+  Per project stays the default shape here.
+
 ## Out of scope
 `ade computer` in ade-cli (a later story there, calling this script). Cloud machines. Copying a Claude login into a
 computer (the owner signs in inside it).
