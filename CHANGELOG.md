@@ -4,7 +4,7 @@
 
 - The image (PC1): Ubuntu 24.04 pinned by digest, an XFCE desktop through noVNC on port 6080 behind a password
   (`ADE_COMPUTER_PASSWORD_FILE`), the user `ade` (uid 1000, sudo), `/home/ade` a volume, a health check.
-- Inside: `ade` (ade-cli pinned to a commit on main until v0.2.0 is released), Claude Code, git, python3, node, bun,
+- Inside: `ade` (ade-cli's release v0.2.2, checked against its release.json), Claude Code, git, python3, node, bun,
   tmux, gh, gitleaks, Playwright's Chromium, bat, poppler, chafa; and the desktop apps the owner asked for: VS Code,
   the terminal, the ADE terminal (amd64 only), PuTTY, DBeaver Community, DB Browser for SQLite, psql, mysql, sqlite3.
 - `image/install.sh --tools | --desktop`: the whole installation, also for a plain Ubuntu 24.04 machine.
