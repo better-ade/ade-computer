@@ -15,7 +15,8 @@ cleanup() { local n
 trap cleanup EXIT
 fail() { echo "FAIL $T: $*"; FAILS=$((FAILS + 1)); }
 pass() { echo "ok   $T"; }
-mode() { stat -f %Lp "$1" 2> /dev/null || stat -c %a "$1"; }
+# mode <file>: its permission bits; GNU stat first (on Linux, stat -f is "file system status" and succeeds), then BSD
+mode() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
 # fresh: a new fake Docker and a new home for each test
 fresh() { export FAKE_DOCKER_DIR="$TMP/fake-$1" HOME="$TMP/home-$1"; rm -rf "$FAKE_DOCKER_DIR" "$HOME"; mkdir -p "$FAKE_DOCKER_DIR" "$HOME"; }
 # ac <args>: the launcher on the fake docker; OUT, ERR, RC
