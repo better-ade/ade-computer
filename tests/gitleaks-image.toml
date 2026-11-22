@@ -1,0 +1,15 @@
+# gitleaks for the image's files (tests/test_image.sh, image_no_secret): the default rules, and two files allowed by
+# their exact path, neither a package's file (those are handled by tests/scan_filter.py), both public downloads that are
+# the same for everyone and hold nothing of this repo's or its owner's:
+# - Chromium's own reading-mode component extension manifest, whose "key" Google ships in every Chromium build
+#   (Playwright's download);
+# - a header of Node's own tarball (checked against its pinned sha256), where a constant's name looks like a key.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "public files of the Chromium build and of Node's tarball"
+paths = [
+  '''ms-playwright/chromium-[0-9]+/chrome-linux[a-z0-9-]*/resources/accessibility/reading_mode_gdocs_helper_manifest\.json$''',
+  '''^/?usr/local/include/node/v8-internal\.h$''',
+]

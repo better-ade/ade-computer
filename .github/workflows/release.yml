@@ -6,4 +6,30 @@ permissions: { contents: write }
 jobs:
   release:
     uses: better-ade/.github/.github/workflows/release.yml@v1
-    with: { command: "bash tests/run.sh" }
+    with: { command: "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh", runs-on: ubuntu-24.04 }
+  # the image, for the version the owner released: only on main, only when the tag vVERSION is this very commit (the
+  # release job above made it, or a rerun of the same commit), for both architectures
+  publish:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { fetch-depth: 0 }
+      - id: v
+        run: |
+          git fetch --tags --force
+          V=$(tr -d ' \n' < VERSION)
+          if [ "$(git rev-list -n 1 "v$V" 2> /dev/null)" = "$GITHUB_SHA" ]; then echo "version=$V" >> "$GITHUB_OUTPUT"
+          else echo "::notice::v$V is not this commit; no image is published"; fi
+      - if: steps.v.outputs.version != ''
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - if: steps.v.outputs.version != ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: steps.v.outputs.version != ''
+        env: { GH_TOKEN: "${{ github.token }}", V: "${{ steps.v.outputs.version }}" }
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            -t "ghcr.io/better-ade/ade-computer:$V" -t ghcr.io/better-ade/ade-computer:latest image
