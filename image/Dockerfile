@@ -4,11 +4,12 @@
 # pins from versions.env. No build argument; nothing here is a secret. Build: docker build -t ade-computer image
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-COPY install.sh packages.txt start.sh health.sh terminal.sh /usr/local/lib/ade-computer/
+COPY install.sh packages.txt start.sh health.sh terminal.sh start-here.sh novnc-proxy.py /usr/local/lib/ade-computer/
 RUN bash /usr/local/lib/ade-computer/install.sh --desktop
-COPY versions.env chromium.sh apps.sh /usr/local/lib/ade-computer/
+COPY versions.env chromium.sh code.sh apps.sh /usr/local/lib/ade-computer/
 RUN ADE_COMPUTER_IMAGE=1 bash /usr/local/lib/ade-computer/install.sh --tools
-ENV LANG=C.UTF-8 DISPLAY=:1 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1
+ENV LANG=C.UTF-8 DISPLAY=:1 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 \
+    ADE_NO_CLAUDE_UPDATE=1
 LABEL org.opencontainers.image.source="https://github.com/better-ade/ade-computer" \
       org.opencontainers.image.description="An isolated computer for ADE: Ubuntu 24.04, an XFCE desktop through noVNC, ADE installed" \
       org.opencontainers.image.licenses="MIT"

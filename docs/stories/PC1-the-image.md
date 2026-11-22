@@ -47,6 +47,21 @@ reachable without a password.
   computer is a plain Ubuntu machine with its own desktop. So the installation runs outside Docker too:
   `sudo bash image/install.sh --tools` (and `--desktop` where there is no desktop). Nothing is built for a cloud now.
 
+## Fix round (2026-11-22): the owner's own test, and the adversarial review
+- The owner, after trying the image on a Mac: `ade` comes from the release v0.2.0 (checked against its `release.json`);
+  the first terminal's welcome is three lines naming `ade setup` (GitHub is now required, so `ade hub new` alone fails);
+  `/etc/ade-computer` (one line, the version) marks an ADE Computer; the first terminal starts unmaximised, clear of the
+  remote-desktop page's side handle; a "Start here" launcher runs `ade setup`.
+- The review: a password that x11vnc's password files would read differently (`#…`, `…__COMM__…`, `…__SKIP__…`) or
+  that holds a control character is refused, and x11vnc gets the password as an `-rfbauth` file; noVNC listens beyond
+  loopback only inside the image's container (`/etc/ade-computer-image`), accepts a WebSocket only from its own Origin
+  and lists no folders (websockify 0.10 has no `--file-only` flag: its server's own setting is applied); neither x11vnc
+  0.9.16 nor websockify 0.10 has a delay or lockout after wrong passwords (README says so); ade's daily `claude update`
+  is off; on a plain machine `install.sh` changes nothing beyond its job; fetched `.deb`s go through apt after a
+  simulation that refuses any package not in `packages.txt`, and a second run needs no network; the whole filesystem is
+  scanned for secrets; the browser's and VS Code's sandbox is dropped only where a user namespace cannot be made; the
+  health check includes the XFCE panel and desktop. These sit within AC1, AC3, AC5, AC7 and AC10 and their tests.
+
 ## Out of scope
 The launcher (PC2). `ade computer` in ade-cli (later story there). Cloud machines. GPU. Audio.
 
