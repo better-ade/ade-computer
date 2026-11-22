@@ -36,24 +36,29 @@ only when the desktop and noVNC both answer.
 
 ### What is inside
 
-All versions are pinned: apt packages come from `image/packages.txt` (Ubuntu 24.04's own versions), everything else
-from `image/versions.env`, downloaded over https from its publisher and checked against a sha256 before use.
+Every download is pinned: apt packages are named in `image/packages.txt` (Ubuntu 24.04's own versions, by name, not
+pinned to a version), everything else is in `image/versions.env`, downloaded over https from its publisher and checked
+against a sha256 before use. One download has no published hash: the Chromium build that Playwright fetches for the
+pinned Playwright MCP.
 
-- **ADE:** `ade` from ade-cli, pinned to a commit on ade-cli's `main` (the newest release tag, v0.1.0, does not have
-  `ade ui` and the newer commands; v0.2.0 is not cut yet). The pin moves to the release tag when it exists.
-- **Claude Code** at a pinned version, with its auto-updater off. No login is in the image: sign in inside the
-  computer (`claude`, then `/login`); the login stays in that computer's home volume.
+- **ADE:** `ade` from ade-cli's release v0.2.0, checked against the pinned sha256 and against the one that release's
+  own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
+  an ADE Computer.
+- **Claude Code** at a pinned version, with its own updater off and ade's daily `claude update` off
+  (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. No login is in the image: sign in inside the
+  computer; the login stays in that computer's home volume.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
 - **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
-  desktop. It runs with `--no-sandbox`: Chromium's own sandbox needs user namespaces, which Docker's default seccomp
-  profile refuses; the container is the wall.
-- **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package; its launcher passes
-  `--no-sandbox`, because Electron's sandbox needs the same user namespaces Docker refuses Chromium, and
-  `--password-store=basic`, because there is no keyring; telemetry off in a new home; its first window offers a
-  sign-in, which "Continue without Signing In" closes), the desktop's terminal, the ADE
-  terminal (`better-ade/ade-terminal`; **amd64 only**: its release has no Linux arm64 build, so an arm64 computer does
-  not have it and `ade-computer-apps` says so), PuTTY (`putty`, `plink`, `puttygen`), DBeaver Community, DB Browser for
-  SQLite, and the clients `psql`, `mysql` and `sqlite3`. `ade-computer-apps` lists them.
+  desktop.
+- **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package, `--password-store=basic`
+  because there is no keyring; telemetry off in a new home; its first window offers a sign-in, which "Continue without
+  Signing In" closes), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`; **amd64 only**: its release
+  has no Linux arm64 build, so an arm64 computer does not have it and `ade-computer-apps` says so), PuTTY (`putty`,
+  `plink`, `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
+- **The browser's and VS Code's sandbox:** `chromium` and `code` (from the menu or typed in a terminal) keep their own
+  sandbox wherever the computer can make a user namespace (Docker Desktop on a Mac can). Where it cannot (Docker's
+  default seccomp profile on a Linux machine refuses them), they run with `--no-sandbox`: then a hostile web page, or a
+  preview of a hostile file, runs with the rights of `ade`, who has `sudo`, next to the sign-ins in the home.
 
 ### Who you are inside
 
@@ -65,9 +70,20 @@ volume: it survives `docker rm`, and a new container on the same volume finds it
 ### The desktop
 
 XFCE on a virtual display, served by x11vnc on the container's own loopback and by noVNC on port 6080, the one way in.
-VNC asks for the password; VNC passwords count only their first 8 characters, so the address is published on
-`127.0.0.1` only and is never meant to be reachable from another machine. On first start a terminal opens running
-`ade`. The container can be stopped and started, or restarted, any number of times.
+The first terminal opens in the home folder with three lines: what this is, that `ade setup` walks you through signing
+in to Claude and GitHub and making your hub, and that sign-ins stay in this computer's home; then it runs `ade`. The
+"Start here" launcher on the Desktop opens a terminal running `ade setup`. The container can be stopped and started, or
+restarted, any number of times. It reports `healthy` only while the display, the XFCE session, its panel and its
+desktop, VNC and noVNC all answer.
+
+The desktop password (at least 8 characters) reaches x11vnc as a VNC password file, so no character in it means
+anything special; a password that starts with `#`, contains `__` or holds a control character is refused anyway.
+
+**The desktop's port.** noVNC listens beyond loopback only inside the image's container, and the launcher publishes it on
+this machine's `127.0.0.1` only. There, the desktop password is the only barrier: VNC checks only its first 8
+characters, neither x11vnc nor websockify slows down or locks out wrong guesses, and a web page open in your own browser
+can try to connect to that port. noVNC accepts a connection only from the desktop's own page (an Origin check), which
+stops a page from elsewhere from trying passwords through your browser; any program on this machine can still try.
 
 ### Without Docker
 
@@ -79,8 +95,13 @@ sudo bash image/install.sh --tools      # ade, Claude Code, the tools, the deskt
 sudo bash image/install.sh --desktop    # only where there is no desktop: XFCE, x11vnc, noVNC, the start script
 ```
 
-It asks nothing and is safe to run again. It never removes a user: where uid 1000 is taken, `ade` gets the next free
-uid.
+It asks nothing and is safe to run again; a second run needs no network. **It creates a user `ade` with `sudo` and no
+password** when there is none (an `ade` account that already exists keeps its own sudo rules). It never removes a user:
+where uid 1000 is taken, `ade` gets the next free uid. It leaves the machine's other things alone: a Node already in
+`/usr/local` is used, not replaced; apt lists, other packages' apt sources and their menu entries stay as they are; no
+login-wide settings or wrappers are added (those are image-only). On such a machine the desktop listens on
+`127.0.0.1:6080` only: reach it through an SSH tunnel (`ssh -N -L 6080:127.0.0.1:6080 <you>@<machine>`, then
+`http://localhost:6080`).
 
 ### The published image is private
 
