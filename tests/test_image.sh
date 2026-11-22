@@ -197,6 +197,7 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   arch="$(docker run --rm --entrypoint dpkg "$IMG" --print-architecture)"
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
     code --version 2>&1 | head -1 | sed "s/^/code /"
+    sed -n "s/^Exec=/code-exec /p" /usr/share/applications/ade-computer-code.desktop
     dpkg-query -W -f "terminal xfce4-terminal \${Version}\n" xfce4-terminal
     plink -V 2>&1 | head -1 | sed "s/^/plink /"; puttygen --version 2>&1 | head -1 | sed "s/^/puttygen /"
     command -v putty > /dev/null && echo "putty there"
@@ -209,6 +210,9 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
       desktop-file-validate "$f" > /dev/null 2>&1 && echo "valid ${f##*/}" || echo "invalid ${f##*/}: $(desktop-file-validate "$f" 2>&1 | head -2)"; done
   ' 2>&1)"
   printf '%s\n' "$out" | grep -q "^code $(pin VSCODE_VERSION)\$" || fail "VS Code is not $(pin VSCODE_VERSION): $(printf '%s\n' "$out" | grep '^code')"
+  # Electron's own sandbox needs namespaces that Docker's default seccomp refuses on a Linux kernel (CI's runner; Docker
+  # Desktop's VM lets them through, so only CI sees the crash): the launcher starts VS Code without it
+  printf '%s\n' "$out" | grep -q '^code-exec /usr/share/code/code --no-sandbox ' || fail "VS Code's launcher does not pass --no-sandbox: $(printf '%s\n' "$out" | grep '^code-exec')"
   printf '%s\n' "$out" | grep -q '^terminal xfce4-terminal [0-9]' || fail "the desktop's terminal is not installed"
   printf '%s\n' "$out" | grep -q '^plink plink: Release' && printf '%s\n' "$out" | grep -q '^puttygen puttygen: Release' &&
     printf '%s\n' "$out" | grep -q '^putty there' || fail "PuTTY (putty, plink, puttygen) is not complete"

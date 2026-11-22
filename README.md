@@ -47,8 +47,10 @@ from `image/versions.env`, downloaded over https from its publisher and checked 
 - **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
   desktop. It runs with `--no-sandbox`: Chromium's own sandbox needs user namespaces, which Docker's default seccomp
   profile refuses; the container is the wall.
-- **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package; started with
-  `--password-store=basic` because there is no keyring, telemetry off in a new home), the desktop's terminal, the ADE
+- **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package; its launcher passes
+  `--no-sandbox`, because Electron's sandbox needs the same user namespaces Docker refuses Chromium, and
+  `--password-store=basic`, because there is no keyring; telemetry off in a new home; its first window offers a
+  sign-in, which "Continue without Signing In" closes), the desktop's terminal, the ADE
   terminal (`better-ade/ade-terminal`; **amd64 only**: its release has no Linux arm64 build, so an arm64 computer does
   not have it and `ade-computer-apps` says so), PuTTY (`putty`, `plink`, `puttygen`), DBeaver Community, DB Browser for
   SQLite, and the clients `psql`, `mysql` and `sqlite3`. `ade-computer-apps` lists them.
