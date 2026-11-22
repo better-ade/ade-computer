@@ -48,7 +48,8 @@ reachable without a password.
   `sudo bash image/install.sh --tools` (and `--desktop` where there is no desktop). Nothing is built for a cloud now.
 
 ## Fix round (2026-11-22): the owner's own test, and the adversarial review
-- The owner, after trying the image on a Mac: `ade` comes from the release v0.2.0 (checked against its `release.json`);
+- The owner, after trying the image on a Mac: `ade` comes from the release (v0.2.0, then v0.2.2 for its guided first
+  run; checked against its `release.json`);
   the first terminal's welcome is three lines naming `ade setup` (GitHub is now required, so `ade hub new` alone fails);
   `/etc/ade-computer` (one line, the version) marks an ADE Computer; the first terminal starts unmaximised, clear of the
   remote-desktop page's side handle; a "Start here" launcher runs `ade setup`.
@@ -61,6 +62,11 @@ reachable without a password.
   simulation that refuses any package not in `packages.txt`, and a second run needs no network; the whole filesystem is
   scanned for secrets; the browser's and VS Code's sandbox is dropped only where a user namespace cannot be made; the
   health check includes the XFCE panel and desktop. These sit within AC1, AC3, AC5, AC7 and AC10 and their tests.
+- The whole-filesystem scan, once it ran (CI, linux/amd64): gitleaks' default rules match public telemetry keys, test
+  vectors and key-shaped names in VS Code, DBeaver's Java, numpy and Node's headers. A finding now counts unless its
+  file is, byte for byte, an installed package's own file (path and md5 in the package's own list:
+  `tests/scan_filter.py`), or one of two public files named by exact path (`tests/gitleaks-image.toml`). A file the
+  build wrote or changed still counts, and the test plants a token in a new file and in a package's file to show it.
 
 ## Out of scope
 The launcher (PC2). `ade computer` in ade-cli (later story there). Cloud machines. GPU. Audio.

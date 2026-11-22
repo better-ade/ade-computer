@@ -355,14 +355,30 @@ image_no_secret() { T=image_no_secret; local f0="$FAILS" x="ade-computer-test-sc
     fail "gitleaks finds a secret in the build context: $(tail -5 "$TMP/gl")"
   CTRS="$CTRS $x ade-computer-test-scanfs-$S"; docker create --name "$x" "$IMG" > /dev/null
   # the whole filesystem of one device, scanned in place (nothing copied: a copy of a 5 GB image filled Docker's disk):
-  # the image's own gitleaks, as root in a throwaway container, over each top-level folder but /proc, /sys and /dev
+  # the image's own gitleaks, as root in a throwaway container, over each top-level folder but /proc, /sys and /dev.
+  # A finding counts unless its file is, byte for byte, an installed package's own file (tests/scan_filter.py).
   docker run --rm --name "ade-computer-test-scanfs-$S" --user 0 --network none --entrypoint /bin/bash "$IMG" -c \
-    'printf "%s\n" "$1" > /tmp/gl.toml; rc=0
+    'printf "%s\n" "$1" > /tmp/gl.toml; n=0; reports=""
      for d in /*; do case "$d" in /proc|/sys|/dev) continue ;; esac; [ -d "$d" ] && [ ! -L "$d" ] || continue
        mountpoint -q "$d" && continue
-       gitleaks dir "$d" --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20 || { echo "in $d"; rc=1; }
-     done; exit $rc' _ "$conf" > "$TMP/gl" 2>&1 ||
+       n=$((n + 1)); reports="$reports /tmp/gl-$n.json"
+       gitleaks dir "$d" --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20 \
+         --report-format json --report-path "/tmp/gl-$n.json" > /dev/null 2>&1
+       case $? in 0|1) ;; *) echo "gitleaks could not scan $d"; exit 2 ;; esac
+     done
+     [ "$n" -ge 5 ] || { echo "only $n folders scanned"; exit 2; }
+     python3 -c "$2" $reports' _ "$conf" "$(cat tests/scan_filter.py)" > "$TMP/gl" 2>&1 ||
     fail "gitleaks finds a secret in the image's filesystem: $(tail -5 "$TMP/gl")"
+  # the same scan does find a token planted in a new file and one added to a package's file (the token is made here,
+  # in a throwaway container; it is nobody's)
+  docker run --rm --name "ade-computer-test-scanfs-$S" --user 0 --network none --entrypoint /bin/bash "$IMG" -c \
+    'printf "%s\n" "$1" > /tmp/gl.toml; f="$(grep -m1 -o "usr/share/doc/[^ ]*copyright" /var/lib/dpkg/info/tini.md5sums)"
+     t="gh""p_$(echo planted | sha256sum | cut -c1-36)"; echo "token = \"$t\"" > /usr/share/planted.txt; echo "token = \"$t\"" >> "/$f"
+     gitleaks dir /usr/share --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20 \
+       --report-format json --report-path /tmp/gl.json > /dev/null 2>&1
+     python3 -c "$2" /tmp/gl.json > /tmp/out; rc=$?; cat /tmp/out
+     [ "$rc" = 1 ] && grep -q " /usr/share/planted.txt:" /tmp/out && grep -q " /$f:" /tmp/out && ! grep -q "$t" /tmp/out' \
+    _ "$conf" "$(cat tests/scan_filter.py)" > "$TMP/gl" 2>&1 || fail "the filesystem scan misses a planted token, or prints it: $(tail -5 "$TMP/gl" | cut -c1-200)"
   for d in home; do
     docker cp "$x:/$d" - 2> /dev/null | docker run -i --rm --entrypoint /bin/bash "$IMG" -c \
       'printf "%s\n" "$1" > /tmp/gl.toml; mkdir -p /tmp/s && tar -xf - -C /tmp/s 2> /dev/null
