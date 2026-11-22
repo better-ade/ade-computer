@@ -2,7 +2,12 @@ name: ci
 on:
   pull_request:
   push: { branches: [main] }
+permissions: { contents: read }
 jobs:
+  # the verification command with the image tests: they build the image for linux/amd64 on this Ubuntu runner and
+  # start computers from it. The repo is private (Actions minutes are counted), so CI builds this one architecture;
+  # the other architecture is built from the same Dockerfile by the release, and locally on such a machine. The shared workflow
+  # at v1 takes no env, so the switch is in the command.
   ci:
     uses: better-ade/.github/.github/workflows/verify.yml@v1
-    with: { command: "bash tests/run.sh" }
+    with: { command: "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh", runs-on: ubuntu-24.04 }

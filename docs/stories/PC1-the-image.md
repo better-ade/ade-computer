@@ -24,15 +24,28 @@ reachable without a password.
 
 | AC | Criterion | Test |
 |---|---|---|
-| 1 | The base is `ubuntu:24.04` pinned by digest; apt packages come from one fixed list (`image/packages.txt`); every other tool has its version in `image/versions.env`; nothing is fetched and piped to a shell from an unpinned address; a download is checked against a sha256 where its publisher gives one | `static_pins` |
+| 1 | The base is `ubuntu:24.04` pinned by digest; apt packages come from one fixed list (`image/packages.txt`); every other tool has its version in `image/versions.env`; nothing is fetched and piped to a shell from an unpinned address; a download is checked against a sha256 where its publisher gives one. The whole installation is one script, `image/install.sh`, that the Dockerfile runs and that also runs as root on a plain Ubuntu 24.04 machine, asks nothing, is safe to run twice, and has two parts: `--tools` (everything but the desktop, assuming no container) and `--desktop` | `static_pins`, `install_script_alone` |
 | 2 | On PATH for the user `ade`: `ade`, `claude`, `git`, `python3`, `node`, `bun`, `tmux`, `gitleaks`, `gh`, a Chromium that starts headless, and the viewer tools ade-cli's A15 names for apt | `image_tools` |
 | 3 | The desktop runs on a virtual display and is served by noVNC on port 6080 in the container; the VNC server takes a password from `ADE_COMPUTER_PASSWORD_FILE` (or `ADE_COMPUTER_PASSWORD`) and the container refuses to start the desktop without one, with a clear message | `image_desktop_needs_password` |
 | 4 | Processes run as `ade` (uid 1000), never root; `/home/ade` is a volume; the home survives `docker rm` and a new container with the same volume finds it | `image_user_and_home` |
 | 5 | No secret in the image: gitleaks passes on the build context and on the image's files under `/home`, `/etc` and `/opt`; `docker history` holds no token, key or password; no build argument carries one | `image_no_secret` |
 | 6 | First start opens a terminal on the desktop running `ade`; the start script can run twice without harm (restart, `docker start` after `docker stop`) | `image_start_twice` |
 | 7 | The container reports healthy only when the desktop and noVNC both answer | `image_health` |
-| 8 | Builds for `linux/amd64` and `linux/arm64` from the same Dockerfile (no architecture-specific download without its own pin) | `static_arch`, CI build |
-| 9 | CI: `tests/run.sh` on every pull request with `ADE_COMPUTER_IMAGE_TESTS=1` on an Ubuntu runner; publishing to `ghcr.io/better-ade/ade-computer` happens only from the release workflow, on a version the owner released | `static_ci` |
+| 8 | Builds for `linux/amd64` and `linux/arm64` from the same Dockerfile (no architecture-specific download without its own pin); CI builds `linux/amd64` (the repo is private, see below), the release builds both | `static_arch`, CI build |
+| 9 | CI: `tests/run.sh` on every pull request with `ADE_COMPUTER_IMAGE_TESTS=1` on an Ubuntu runner; publishing to `ghcr.io/better-ade/ade-computer` happens only from the release workflow, on a version the owner released, as a private package whose visibility the workflow never changes | `static_ci` |
+| 10 | Desktop apps: Visual Studio Code (Microsoft's `.deb`), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal` v0.24.0 `.deb`, amd64 only: on arm64 the image says it has none), PuTTY (`putty`, `plink`, `puttygen`), DBeaver Community, DB Browser for SQLite, and `psql`, `mysql`, `sqlite3`; each graphical app has a menu entry and a desktop launcher (valid `.desktop` files) and starts as `ade`; each binary prints its version or help without a display where the tool allows | `image_desktop_apps` |
+
+## Changes from the owner (2026-11-22)
+- AC10, the owner's words: "On Ade computer - install visual code, terminal, ade terminal, putty, database viewer
+  tools". Same rules as the rest: pinned, from the publisher, checked by sha256 where one is given, no secret. A `.deb`
+  is installed with `dpkg -i` after its dependencies, which are in `image/packages.txt` like every other apt package.
+- The owner made the repo private. Actions minutes on a private repo are counted, so CI builds one architecture
+  (`linux/amd64`, Ubuntu runner) and the release publishes both to `ghcr.io/better-ade/ade-computer` as a private
+  package; `linux/arm64` is also built and tested locally on an arm64 machine before a release.
+
+- AC1, the owner's plan: "let's test first here on my local docker", then a cloud desktop service later, where a
+  computer is a plain Ubuntu machine with its own desktop. So the installation runs outside Docker too:
+  `sudo bash image/install.sh --tools` (and `--desktop` where there is no desktop). Nothing is built for a cloud now.
 
 ## Out of scope
 The launcher (PC2). `ade computer` in ade-cli (later story there). Cloud machines. GPU. Audio.

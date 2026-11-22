@@ -1,0 +1,9 @@
+# gitleaks for the image's files (tests/test_image.sh, image_no_secret): the default rules, and one file allowed by its
+# exact path: Chromium's own reading-mode component extension manifest, whose "key" Google ships in every Chromium build
+# (Playwright's download, the same for everyone); it is not ours and holds nothing of this repo's or its owner's.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "a public file of the Chromium build"
+paths = ['''ms-playwright/chromium-[0-9]+/chrome-linux[a-z0-9-]*/resources/accessibility/reading_mode_gdocs_helper_manifest\.json$''']
