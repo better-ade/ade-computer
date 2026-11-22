@@ -11,6 +11,9 @@ REAL_NAMES=""
 cleanup() { local n
   for n in $REAL_NAMES; do docker rm -f -v "ade-computer-$n" > /dev/null 2>&1; docker volume rm -f "ade-computer-$n-home" > /dev/null 2>&1
     docker network rm "ade-computer-$n-net" > /dev/null 2>&1; done
+  [ -z "${REAL_SAVED:-}" ] || docker image rm "$REAL_SAVED" > /dev/null 2>&1
+  # the test image built here (not one given in ADE_COMPUTER_TEST_IMAGE), removed once, at the end
+  [ -z "${BUILT_IMAGE:-}" ] || [ "${ADE_COMPUTER_TEST_KEEP_IMAGE:-}" = 1 ] || docker image rm "$BUILT_IMAGE" > /dev/null 2>&1
   [ -z "${LISTENER:-}" ] || kill "$LISTENER" 2> /dev/null
   rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -30,7 +33,7 @@ at_tty() { local a="$1"; shift
 # with the default limits (any flag added or changed fails the comparison)
 want_run() { local g=""; [ -z "${4:-}" ] || g="--group-add $4 "
   local b=""; [ -z "$3" ] || b="--mount type=bind,src=$3,dst=/home/ade/Project/$(basename "$3") "
-  printf '%s' "run -d --name ade-computer-$1 --hostname $1 --restart unless-stopped --label ade-computer.name=$1 --label ade-computer.port=$2 --label ade-computer.project=$3 --label ade-computer.image=ade-computer:dev --network ade-computer-$1-net --mount type=volume,src=ade-computer-$1-home,dst=/home/ade --mount type=bind,src=$HOME/.config/ade/computers/$1/password,dst=/run/ade-computer/password,readonly -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password -e ADE_COMPUTER_ORIGINS=http://127.0.0.1:$2 http://localhost:$2 -p 127.0.0.1:$2:6080 --cpus 2 --memory 4g --shm-size 1g ${b}${g}-- ade-computer:dev "; }
+  printf '%s' "run -d --name ade-computer-$1 --hostname $1 --restart unless-stopped --label ade-computer.name=$1 --label ade-computer.port=$2 --label ade-computer.project=$3 --label ade-computer.task= --label ade-computer.image=ade-computer:dev --network ade-computer-$1-net --mount type=volume,src=ade-computer-$1-home,dst=/home/ade --mount type=tmpfs,dst=/run/ade-computer,tmpfs-mode=0755 --mount type=bind,src=$HOME/.config/ade/computers/$1/password,dst=/run/ade-computer/password,readonly -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password -e ADE_COMPUTER_ORIGINS=http://127.0.0.1:$2 http://localhost:$2 -p 127.0.0.1:$2:6080 --cpus 2 --memory 4g --shm-size 1g ${b}${g}-- ade-computer:dev "; }
 pw_group() { [ "$(want_pw_mode)" = 640 ] && id -g; }
 # runport: the host port of the last run (the first free one from 6080 on this machine)
 runport() { runcall | sed -n 's/.* -p 127\.0\.0\.1:\([0-9]*\):6080 .*/\1/p'; }
@@ -196,9 +199,9 @@ list_no_secret() { T=list_no_secret; local f0="$FAILS" p1 p2
   p1="$(cat "$HOME/.config/ade/computers/web1/password")"; p2="$(cat "$HOME/.config/ade/computers/shop/password")"
   ac list
   [ "$RC" = 0 ] || fail "list fails"
-  printf '%s\n' "$OUT" | head -1 | grep -q 'NAME *STATE *ADDRESS *PROJECT *AGE' || fail "list has no header: $OUT"
-  printf '%s\n' "$OUT" | grep -Eq '^web1 +exited +http://127\.0\.0\.1:[0-9]+/ +- +2 hours ago$' || fail "list does not show web1 stopped: $OUT"
-  printf '%s\n' "$OUT" | grep -Eq "^shop +running +http://127\\.0\\.0\\.1:[0-9]+/ +$TMP/work/shop +2 hours ago\$" || fail "list does not show shop with its project: $OUT"
+  printf '%s\n' "$OUT" | head -1 | grep -q 'NAME *STATE *ADDRESS *TASK *PROJECT *AGE' || fail "list has no header: $OUT"
+  printf '%s\n' "$OUT" | grep -Eq '^web1 +exited +http://127\.0\.0\.1:[0-9]+/ +- +- +2 hours ago$' || fail "list does not show web1 stopped: $OUT"
+  printf '%s\n' "$OUT" | grep -Eq "^shop +running +http://127\\.0\\.0\\.1:[0-9]+/ +- +$TMP/work/shop +2 hours ago\$" || fail "list does not show shop with its project: $OUT"
   printf '%s\n%s\n' "$OUT" "$ERR" | grep -qF -e "$p1" -e "$p2" && fail "list shows a password"
   # open: the address and where the password is, never the password; no browser without a terminal
   ac open shop
@@ -264,7 +267,8 @@ two_computers_real() { T=two_computers_real; local f0="$FAILS" img a b pa pb pwa
   if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then echo "skip $T (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; return; fi
   img="${ADE_COMPUTER_TEST_IMAGE:-ade-computer-test-image:pc2}"
   if [ -z "${ADE_COMPUTER_TEST_IMAGE:-}" ]; then
-    docker build -q -t "$img" image > "$TMP/build.log" 2>&1 || { tail -20 "$TMP/build.log"; fail "the image does not build"; return; }; fi
+    docker build -q -t "$img" image > "$TMP/build.log" 2>&1 || { tail -20 "$TMP/build.log"; fail "the image does not build"; return; }
+    BUILT_IMAGE="$img"; fi
   export HOME="$TMP/home-real"; mkdir -p "$HOME"; unset FAKE_DOCKER_DIR
   a="test-a-$S"; b="test-b-$S"; REAL_NAMES="$a $b"
   "$L" up "$a" --image "$img" > "$TMP/a.out" 2>&1 || { fail "up $a: $(tail -5 "$TMP/a.out")"; return; }
@@ -289,9 +293,239 @@ two_computers_real() { T=two_computers_real; local f0="$FAILS" img a b pa pb pwa
   docker volume ls --format '{{.Name}}' | grep -q -e "ade-computer-$a-home" -e "ade-computer-$b-home" && fail "a home volume is left behind"
   docker network ls --format '{{.Name}}' | grep -q -e "ade-computer-$a-net" -e "ade-computer-$b-net" && fail "a network is left behind"
   [ ! -e "$HOME/.config/ade/computers/$a" ] && [ ! -e "$HOME/.config/ade/computers/$b" ] || fail "a password folder is left behind"
-  [ -n "${ADE_COMPUTER_TEST_IMAGE:-}" ] || [ "${ADE_COMPUTER_TEST_KEEP_IMAGE:-}" = 1 ] || docker image rm "$img" > /dev/null 2>&1
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# --- PC3: task computers and saved images ------------------------------------------------------------------------
+
+up_task() { T=up_task; local f0="$FAILS" r
+  fresh task; mkdir -p "$TMP/work/shop"
+  ac up web1 --task 'PROJ-123' --project "$TMP/work/shop" --image ade-computer:dev
+  [ "$RC" = 0 ] || { fail "up --task failed: $ERR"; return; }
+  runcall | grep -q -- '--label ade-computer.task=PROJ-123 ' || fail "the task label is not set: $(runcall)"
+  ac up web2 --task 'gh#42' --image ade-computer:dev; [ "$RC" = 0 ] || fail "a ref with # is refused"
+  ac up web3 --image ade-computer:dev
+  runcall | grep -q -- '--label ade-computer.task= ' || fail "a computer without a task has a task"
+  : > "$FAKE_DOCKER_DIR/calls"
+  for r in "" -x "a b" "a/b" "a;b" "\$(x)" "$(printf 'x%.0s' $(seq 1 65))" "--privileged" "é"; do
+    ac up web9 --task "$r" --image ade-computer:dev; [ "$RC" = 2 ] || fail "the task '$r' is not refused with exit 2 (exit $RC)"; done
+  [ -z "$(calls)" ] || fail "Docker was called for a refused task"
+  ac list
+  printf '%s\n' "$OUT" | head -1 | grep -q 'NAME *STATE *ADDRESS *TASK *PROJECT *AGE' || fail "list has no TASK column: $(printf '%s\n' "$OUT" | head -1)"
+  printf '%s\n' "$OUT" | grep -Eq "^web1 +running +http://127\\.0\\.0\\.1:[0-9]+/ +PROJ-123 +$TMP/work/shop +2 hours ago\$" || fail "list does not show web1's task and project: $OUT"
+  printf '%s\n' "$OUT" | grep -Eq '^web3 +running +http://127\.0\.0\.1:[0-9]+/ +- +- +2 hours ago$' || fail "list does not show web3 without task or project: $OUT"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+up_ephemeral() { T=up_ephemeral; local f0="$FAILS"
+  fresh eph; ac up t1 --ephemeral --image ade-computer:dev
+  [ "$RC" = 0 ] || { fail "up --ephemeral failed: $ERR"; return; }
+  # the mark is a file on this machine, beside the password; the container carries no ephemeral label
+  [ -f "$HOME/.config/ade/computers/t1/ephemeral" ] || fail "the ephemeral mark is not kept beside the password"
+  runcall | grep -q 'ade-computer.ephemeral' && fail "the ephemeral mark is a container label: $(runcall)"
+  runcall | grep -q -- '--restart no ' || fail "an ephemeral computer restarts by itself: $(runcall)"
+  [ "$(printf '%s\n' "$OUT" | grep -c 'ephemeral')" = 1 ] && printf '%s\n' "$OUT" | grep -q 'stop or rm deletes it with its home, without asking' ||
+    fail "up does not say in one line what ephemeral means: $OUT"
+  : > "$FAKE_DOCKER_DIR/calls"; ac stop t1
+  [ "$RC" = 0 ] && calls | grep -q '^rm -f ade-computer-t1 $' && calls | grep -q '^volume rm ade-computer-t1-home $' ||
+    fail "stop does not remove an ephemeral computer and its home: $(calls)"
+  [ ! -e "$HOME/.config/ade/computers/t1" ] || fail "stop leaves an ephemeral computer's password folder"
+  # rm: no question either, even without a terminal
+  ac up t2 --ephemeral --image ade-computer:dev; : > "$FAKE_DOCKER_DIR/calls"; ac rm t2
+  [ "$RC" = 0 ] && calls | grep -q '^volume rm ade-computer-t2-home $' || fail "rm of an ephemeral computer asks or keeps its home: $ERR"
+  # rm --keep-home on an ephemeral computer: refused with exit 2, nothing removed (with or without --yes)
+  ac up t4 --ephemeral --image ade-computer:dev; : > "$FAKE_DOCKER_DIR/calls"
+  ac rm t4 --keep-home; [ "$RC" = 2 ] || fail "rm <ephemeral> --keep-home is not refused with exit 2 (exit $RC)"
+  ac rm t4 --keep-home --yes; [ "$RC" = 2 ] || fail "rm <ephemeral> --keep-home --yes is not refused with exit 2 (exit $RC)"
+  [ "$(ncalls rm)" = 0 ] && ! calls | grep -q '^volume rm' && [ -d "$FAKE_DOCKER_DIR/c/ade-computer-t4" ] && [ -f "$HOME/.config/ade/computers/t4/ephemeral" ] ||
+    fail "a refused rm --keep-home removed something: $(calls)"
+  # a home that is already there is not fresh: refused
+  : > "$FAKE_DOCKER_DIR/v/ade-computer-t3-home"; : > "$FAKE_DOCKER_DIR/calls"; ac up t3 --ephemeral --image ade-computer:dev
+  [ "$RC" = 2 ] && [ "$(ncalls run)" = 0 ] || fail "--ephemeral on an existing home is not refused"
+  # without --ephemeral: stop keeps everything
+  ac up p1 --image ade-computer:dev; : > "$FAKE_DOCKER_DIR/calls"; ac stop p1
+  [ "$(ncalls rm)" = 0 ] && ! calls | grep -q '^volume rm' || fail "stop removed a computer that is not ephemeral"
+  [ ! -e "$HOME/.config/ade/computers/p1/ephemeral" ] || fail "a computer is marked ephemeral without --ephemeral"
+  # a label the container (or the image it came from) carries never makes it ephemeral: stop and rm treat it as kept
+  echo 'ade-computer.ephemeral=1' >> "$FAKE_DOCKER_DIR/c/ade-computer-p1/labels"; : > "$FAKE_DOCKER_DIR/calls"; ac stop p1
+  [ "$RC" = 0 ] && [ "$(ncalls rm)" = 0 ] && ! calls | grep -q '^volume rm' || fail "an ephemeral label on the container made stop remove it: $(calls)"
+  ac rm p1; [ "$RC" = 2 ] && [ "$(ncalls rm)" = 0 ] || fail "an ephemeral label on the container made rm skip its question (exit $RC)"
+  # a name used again without --ephemeral loses a stale mark
+  ac up t5 --ephemeral --image ade-computer:dev; ac rm t5; mkdir -p "$HOME/.config/ade/computers/t5"; : > "$HOME/.config/ade/computers/t5/ephemeral"
+  ac up t5 --image ade-computer:dev; [ ! -e "$HOME/.config/ade/computers/t5/ephemeral" ] || fail "a stale ephemeral mark outlives a new computer of that name"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+save_commits() { T=save_commits; local f0="$FAILS" t
+  fresh save; ac up web1 --image ade-computer:dev; : > "$FAKE_DOCKER_DIR/calls"
+  ac save web1
+  [ "$RC" = 0 ] || { fail "save failed: $ERR"; return; }
+  calls | grep -q '^commit --pause=true ade-computer-web1 ade-computer-saved:web1 $' || fail "save does not commit (pausing) to ade-computer-saved:web1: $(calls)"
+  printf '%s\n' "$OUT" | grep -q 'the home (the Claude login, keys and project files) is not in the saved image' || fail "save does not say the home is not saved: $OUT"
+  ac save web1 base-v2; calls | grep -q '^commit --pause=true ade-computer-web1 ade-computer-saved:base-v2 $' || fail "save with a tag does not use it"
+  : > "$FAKE_DOCKER_DIR/calls"
+  for t in -x A "a b" "a/b" "a:b" "--change" "$(printf 'x%.0s' $(seq 1 65))"; do
+    ac save web1 "$t"; [ "$RC" = 2 ] || fail "the tag '$t' is not refused with exit 2 (exit $RC)"; done
+  [ -z "$(calls)" ] || fail "Docker was called for a refused tag"
+  ac save nope; [ "$RC" = 4 ] || fail "save of a computer that does not exist is not exit 4"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+save_refuses_password() { T=save_refuses_password; local f0="$FAILS"
+  fresh savepw; ac up web1 --image ade-computer:dev
+  # the password's folder is a tmpfs, so its mountpoint never lands in the computer's own layer
+  runcall | grep -q -- '--mount type=tmpfs,dst=/run/ade-computer,tmpfs-mode=0755 --mount type=bind,src=' || fail "the password is not mounted inside a tmpfs: $(runcall)"
+  printf 'C /run\nA /run/ade-computer\nC /tmp\n' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/diff"; ac save web1
+  [ "$RC" = 0 ] || fail "the tmpfs's own mountpoint is refused: $ERR"
+  # the password in the computer's own layer (docker diff): refused
+  printf 'A /run/ade-computer/password\n' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/diff"; : > "$FAKE_DOCKER_DIR/calls"; ac save web1
+  [ "$RC" = 1 ] && [ "$(ncalls commit)" = 0 ] || fail "a password in the computer's layer is not refused"
+  printf 'C /tmp/ade-computer\nA /tmp/ade-computer/vncpw\n' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/diff"; ac save web1
+  [ "$RC" = 1 ] && [ "$(ncalls commit)" = 0 ] || fail "a VNC password file in the computer's layer is not refused"
+  printf 'C /tmp\nA /opt/marker\n' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/diff"; ac save web1
+  [ "$RC" = 0 ] || fail "an ordinary change is refused: $ERR"
+  # the password in the environment, or not mounted as a file: refused
+  echo 'ADE_COMPUTER_PASSWORD=x' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/env"; : > "$FAKE_DOCKER_DIR/calls"; ac save web1
+  [ "$RC" = 1 ] && [ "$(ncalls commit)" = 0 ] || fail "a password in the environment is not refused"
+  rm -f "$FAKE_DOCKER_DIR/c/ade-computer-web1/env"; : > "$FAKE_DOCKER_DIR/c/ade-computer-web1/mounts"; ac save web1
+  [ "$RC" = 1 ] && [ "$(ncalls commit)" = 0 ] || fail "a computer without the password mount is not refused"
+  printf 'volume /home/ade\nbind /run/ade-computer/password\n' > "$FAKE_DOCKER_DIR/c/ade-computer-web1/mounts"; : > "$FAKE_DOCKER_DIR/calls"; ac save web1
+  [ "$RC" = 1 ] && [ "$(ncalls commit)" = 0 ] || fail "a computer whose password folder is not a tmpfs is not refused"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+up_from_saved() { T=up_from_saved; local f0="$FAILS"
+  fresh from; ac up web1 --image ade-computer:dev; ac save web1 base
+  ac up web2 --from base
+  [ "$RC" = 0 ] || { fail "up --from failed: $ERR"; return; }
+  runcall | grep -q -- '--name ade-computer-web2 .* -- ade-computer-saved:base $' || fail "up --from does not start from ade-computer-saved:base: $(runcall)"
+  runcall | grep -q -- ' --pull never -- ade-computer-saved:base $' || fail "up --from does not run with --pull never: $(runcall)"
+  grep '^run ' "$FAKE_DOCKER_DIR/calls" | head -1 | grep -q -- '--pull' && fail "an ordinary up runs with --pull"
+  runcall | grep -q 'src=ade-computer-web2-home,' || fail "up --from does not give the new computer its own home"
+  [ -s "$HOME/.config/ade/computers/web2/password" ] && [ "$(cat "$HOME/.config/ade/computers/web2/password")" != "$(cat "$HOME/.config/ade/computers/web1/password")" ] ||
+    fail "up --from does not give the new computer its own password"
+  : > "$FAKE_DOCKER_DIR/calls"; ac up web3 --from nothere
+  [ "$RC" = 2 ] && [ "$(ncalls run)" = 0 ] || fail "up --from a saved image that does not exist is not refused"
+  ac up web3 --from base --image ade-computer:dev; [ "$RC" = 2 ] || fail "--from with --image is not refused"
+  ac up web3 --from -x; [ "$RC" = 2 ] || fail "--from -x is not refused"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+images_list() { T=images_list; local f0="$FAILS"
+  fresh images; ac up web1 --image ade-computer:dev; ac save web1; ac save web1 base
+  : > "$FAKE_DOCKER_DIR/calls"; ac images
+  [ "$RC" = 0 ] || fail "images fails"
+  calls | grep -q '^images ade-computer-saved ' || fail "images does not ask Docker for ade-computer-saved only: $(calls)"
+  printf '%s\n' "$OUT" | head -1 | grep -q 'TAG *SIZE *AGE' || fail "images has no header"
+  printf '%s\n' "$OUT" | grep -Eq '^base +1\.2GB +3 minutes ago$' && printf '%s\n' "$OUT" | grep -Eq '^web1 +1\.2GB +3 minutes ago$' || fail "images does not list both: $OUT"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+rmi_asks() { T=rmi_asks; local f0="$FAILS"
+  fresh rmi; ac up web1 --image ade-computer:dev; ac save web1; ac save web1 base; : > "$FAKE_DOCKER_DIR/calls"
+  ac rmi base; [ "$RC" = 2 ] && ! calls | grep -q '^image rm' || fail "rmi without a terminal or --yes is not refused"
+  # the test-terminal override of the first PC3 answers nothing, for rmi or for rm: only a real terminal does
+  echo yes > "$TMP/answer"
+  ADE_COMPUTER_TEST=1 ADE_COMPUTER_TEST_TTY="$TMP/answer" ac rmi base
+  [ "$RC" = 2 ] && ! calls | grep -q '^image rm' || fail "ADE_COMPUTER_TEST_TTY answers rmi's question (exit $RC)"
+  ADE_COMPUTER_TEST=1 ADE_COMPUTER_TEST_TTY="$TMP/answer" ac rm web1
+  [ "$RC" = 2 ] && [ "$(ncalls rm)" = 0 ] && ! calls | grep -q '^volume rm' || fail "ADE_COMPUTER_TEST_TTY answers rm's question (exit $RC)"
+  grep -q 'ADE_COMPUTER_TEST' bin/ade-computer && fail "the launcher still reads a test-terminal override"
+  at_tty no rmi base
+  printf '%s\n' "$OUT" | grep -q 'Remove the saved image ade-computer-saved:base? Type yes:' || fail "rmi does not ask: $OUT"
+  calls | grep -q '^image rm' && fail "a no removed the image"
+  at_tty yes rmi base
+  [ "$RC" = 0 ] && calls | grep -q '^image rm ade-computer-saved:base $' || fail "a yes typed at the terminal does not remove ade-computer-saved:base: $(calls)"
+  ac rmi web1 --yes; calls | grep -q '^image rm ade-computer-saved:web1 $' || fail "rmi --yes does not remove it"
+  ac rmi nothere --yes; [ "$RC" = 4 ] || fail "rmi of a saved image that does not exist is not exit 4"
+  ac rmi -x --yes; [ "$RC" = 2 ] || fail "rmi -x is not refused"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+saved_stays_local() { T=saved_stays_local; local f0="$FAILS"
+  # every Docker call the launcher can make, in its source: none pushes, signs in or tags for a registry
+  grep -Eq '"\$DOCKER" (push|login|tag|logout)|docker (push|login|tag) ' bin/ade-computer && fail "the launcher can push, sign in or tag"
+  fresh local; ac up web1 --image ade-computer:dev; ac save web1; ac images; ac up web2 --from web1; ac rmi web1 --yes
+  calls | grep -Eq '^(push|login|tag|logout) ' && fail "a push, login or tag was called: $(calls | grep -E '^(push|login|tag)')"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# stop, rm, save and shell act only on a computer this launcher made: the container's name label is that name and its
+# folder is on this machine; anything else is left alone, exit 4
+owned_only() { T=owned_only; local f0="$FAILS" c
+  fresh owned; ac up web1 --image ade-computer:dev; ac up web2 --image ade-computer:dev
+  # a container named like a computer whose name label says something else
+  sed 's/^ade-computer.name=.*/ade-computer.name=other/' "$FAKE_DOCKER_DIR/c/ade-computer-web1/labels" > "$TMP/l" && cp "$TMP/l" "$FAKE_DOCKER_DIR/c/ade-computer-web1/labels"
+  # a container with the right label and no host-side record (as one a saved image's labels, or another machine's launcher, would give)
+  rm -rf "$HOME/.config/ade/computers/web2"
+  # a container with no label at all
+  mkdir -p "$FAKE_DOCKER_DIR/c/ade-computer-web3" "$HOME/.config/ade/computers/web3"; echo running > "$FAKE_DOCKER_DIR/c/ade-computer-web3/status"
+  : > "$FAKE_DOCKER_DIR/c/ade-computer-web3/labels"; : > "$FAKE_DOCKER_DIR/calls"
+  for c in web1 web2 web3; do
+    ac stop "$c"; [ "$RC" = 4 ] || fail "stop $c is not refused with exit 4 (exit $RC)"
+    ac rm "$c" --yes; [ "$RC" = 4 ] || fail "rm $c --yes is not refused with exit 4 (exit $RC)"
+    ac rm "$c" --keep-home --yes; [ "$RC" = 4 ] || fail "rm $c --keep-home --yes is not refused with exit 4 (exit $RC)"
+    ac save "$c"; [ "$RC" = 4 ] || fail "save $c is not refused with exit 4 (exit $RC)"
+    ac shell "$c"; [ "$RC" = 4 ] || fail "shell $c is not refused with exit 4 (exit $RC)"
+    [ -d "$FAKE_DOCKER_DIR/c/ade-computer-$c" ] && [ "$(cat "$FAKE_DOCKER_DIR/c/ade-computer-$c/status")" = running ] || fail "$c was stopped or removed"
+  done
+  calls | grep -Eq '^(stop|rm|commit|exec|volume rm|network rm) ' && fail "Docker was told to act on a container that is not ours: $(calls | grep -E '^(stop|rm|commit|exec|volume rm|network rm) ')"
+  # an ephemeral mark put beside nothing of ours does not get a foreign container removed either
+  mkdir -p "$HOME/.config/ade/computers/web1"; : > "$HOME/.config/ade/computers/web1/ephemeral"; : > "$FAKE_DOCKER_DIR/calls"
+  ac stop web1; [ "$RC" = 4 ] && [ "$(ncalls rm)" = 0 ] || fail "a mark on this machine got a container of another name removed"
+  # a record that is a link is no record
+  rm -rf "$HOME/.config/ade/computers/web2"; mkdir -p "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$HOME/.config/ade/computers/web2"
+  ac stop web2; [ "$RC" = 4 ] || fail "a linked folder counts as this launcher's record (exit $RC)"
+  # a computer of ours still works
+  ac up web4 --image ade-computer:dev; ac save web4; [ "$RC" = 0 ] || fail "save of our own computer fails: $ERR"
+  ac shell web4; [ "$RC" = 0 ] || fail "shell of our own computer fails: $ERR"
+  ac stop web4; [ "$RC" = 0 ] || fail "stop of our own computer fails: $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# ADE_COMPUTER_SAVED_REPO: only a repository of the launcher's own kind, so rmi can never reach anyone else's image
+saved_repo_names() { T=saved_repo_names; local f0="$FAILS" r
+  fresh repo; ac up web1 --image ade-computer:dev; : > "$FAKE_DOCKER_DIR/calls"
+  for r in ubuntu ade-computer postgres:16 ade-computer-saved:x ade-computer-Saved ade-computer-test_saved "ade-computer-saved " ghcr.io/x/ade-computer-saved \
+           xade-computer-saved ade-computer-savedx -ade-computer-saved "$(printf 'ade-computer-saved\nubuntu')" "$(printf 'ubuntu\nade-computer-saved')"; do
+    ADE_COMPUTER_SAVED_REPO="$r" ac rmi latest --yes; [ "$RC" = 2 ] || fail "ADE_COMPUTER_SAVED_REPO='$r' is not refused with exit 2 (exit $RC)"
+    ADE_COMPUTER_SAVED_REPO="$r" ac images; [ "$RC" = 2 ] || fail "ADE_COMPUTER_SAVED_REPO='$r' is not refused by images (exit $RC)"
+    ADE_COMPUTER_SAVED_REPO="$r" ac save web1 x; [ "$RC" = 2 ] || fail "ADE_COMPUTER_SAVED_REPO='$r' is not refused by save (exit $RC)"
+  done
+  [ -z "$(calls)" ] || fail "Docker was called with a refused repository: $(calls | head -2)"
+  for r in ade-computer-saved ade-computer-test-saved ade-computer-team-2-saved; do
+    ADE_COMPUTER_SAVED_REPO="$r" ac save web1 x; [ "$RC" = 0 ] && calls | grep -q "^commit --pause=true ade-computer-web1 $r:x \$" || fail "ADE_COMPUTER_SAVED_REPO=$r is not used: $ERR"
+    ADE_COMPUTER_SAVED_REPO="$r" ac rmi x --yes; [ "$RC" = 0 ] && calls | grep -q "^image rm $r:x \$" || fail "rmi does not remove $r:x"
+  done
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# the README's saved-images paragraph says what a saved image does not hold, and how far to trust one
+saved_readme() { T=saved_readme; local f0="$FAILS" p
+  p="$(awk '/^### Saved images/ { on = 1; next } on && /^##/ { exit } on' README.md | tr '\n' ' ')"
+  [ -n "$p" ] || { fail "the README has no Saved images section"; return; }
+  printf '%s' "$p" | grep -q "the launcher's own password hand-off is never in it" || fail "the README does not say the password hand-off is never in a saved image"
+  printf '%s' "$p" | grep -q 'an image saved from a computer an agent used is only as trusted as that agent' || fail "the README does not say a saved image is only as trusted as the agent that used the computer"
+  printf '%s' "$p" | grep -q -- '`--from` never pulls' || fail "the README does not say --from never pulls"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+save_real() { T=save_real; local f0="$FAILS" img a b base saved SR
+  if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then echo "skip $T (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; return; fi
+  img="${ADE_COMPUTER_TEST_IMAGE:-ade-computer-test-image:pc2}"
+  if ! docker image inspect "$img" > /dev/null 2>&1; then
+    docker build -q -t "$img" image > "$TMP/build.log" 2>&1 || { fail "the image does not build"; return; }
+    [ -n "${ADE_COMPUTER_TEST_IMAGE:-}" ] || BUILT_IMAGE="$img"; fi
+  export HOME="$TMP/home-save"; mkdir -p "$HOME"; unset FAKE_DOCKER_DIR
+  # the saved images of this test go to a repository named like everything else a test makes
+  export ADE_COMPUTER_SAVED_REPO=ade-computer-test-saved; SR=ade-computer-test-saved
+  a="test-s-$S"; b="test-f-$S"; saved="s$S"; REAL_NAMES="$REAL_NAMES $a $b"; REAL_SAVED="$SR:$saved"
+  "$L" up "$a" --image "$img" > "$TMP/a.out" 2>&1 || { fail "up $a: $(tail -5 "$TMP/a.out")"; return; }
+  docker exec "ade-computer-$a" sudo sh -c 'echo installed-outside-home > /opt/ade-marker' || fail "cannot install the marker"
+  docker exec "ade-computer-$a" sh -c 'echo in-the-home > /home/ade/home-marker' || fail "cannot write in the home"
+  "$L" save "$a" "$saved" > "$TMP/save.out" 2>&1 || { fail "save: $(tail -5 "$TMP/save.out")"; return; }
+  "$L" up "$b" --from "$saved" > "$TMP/b.out" 2>&1 || { fail "up --from: $(tail -5 "$TMP/b.out")"; return; }
+  [ "$(docker exec "ade-computer-$b" cat /opt/ade-marker 2> /dev/null)" = installed-outside-home ] || fail "the marker outside the home is not in the new computer"
+  docker exec "ade-computer-$b" test -e /home/ade/home-marker && fail "the home's file is in the new computer"
+  # the saved image itself: /home/ade as the base image has it, no password file anywhere it could be
+  base="$(docker run --rm --entrypoint /bin/sh "$img" -c 'cd /home/ade && find . | sort' | cksum)"
+  [ "$(docker run --rm --entrypoint /bin/sh "$SR:$saved" -c 'cd /home/ade && find . | sort' | cksum)" = "$base" ] ||
+    fail "the saved image's /home/ade is not the base image's"
+  docker run --rm --entrypoint /bin/sh "$SR:$saved" -c 'ls /run/ade-computer/password /tmp/ade-computer/vncpw 2> /dev/null' | grep -q . &&
+    fail "the saved image holds a password file"
+  "$L" rm "$a" --yes > /dev/null 2>&1; "$L" rm "$b" --yes > /dev/null 2>&1; "$L" rmi "$saved" --yes > /dev/null 2>&1 || fail "rmi failed"
+  docker image inspect "$SR:$saved" > /dev/null 2>&1 && fail "the saved image is left behind"
   [ "$FAILS" = "$f0" ] && pass; }
 
 up_names; up_localhost_only; up_shares_nothing_unasked; up_password_file; up_twice; list_no_secret; rm_asks
 up_limits_and_no_docker; two_computers_real
+up_task; up_ephemeral; save_commits; save_refuses_password; up_from_saved; images_list; rmi_asks; saved_stays_local; owned_only; saved_repo_names; saved_readme; save_real
 [ "$FAILS" = 0 ] && echo ok

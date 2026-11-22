@@ -61,7 +61,7 @@ breaking change and needs a new major version.
 - **Address:** `http://127.0.0.1:<port>/`, the port the first free one from 6080 to 6179 that no other computer has,
   chosen once and kept across restarts. Published as `-p 127.0.0.1:<port>:6080` only.
 - **Password:** `~/.config/ade/computers/<name>/password` (folder 0700; file 0600, 24 random letters and digits),
-  mounted read-only at `/run/ade-computer/password` with `ADE_COMPUTER_PASSWORD_FILE` naming that path, and
+  mounted read-only at `/run/ade-computer/password` (from PC3: inside a tmpfs at `/run/ade-computer`) with `ADE_COMPUTER_PASSWORD_FILE` naming that path, and
   `ADE_COMPUTER_ORIGINS=http://127.0.0.1:<port> http://localhost:<port>`. Every folder level the launcher uses is checked
   (no link, no file) before it is made or changed. The password is made from bounded reads of `/dev/urandom` (it does
   not depend on SIGPIPE). On a Linux host
@@ -102,3 +102,21 @@ provides the same, for a computer named `<name>`:
   reachable without the password) and the **password hand-off**: the password reaches the computer as a file only
   `ade` reads, never on a command line, in an environment a status command shows, or in a saved image.
 A driver's machine is installed with `image/install.sh --tools` (and `--desktop` where it has no desktop).
+
+## Task computers and saved images (PC3)
+- **More of `up`:** `--task <ref>` (`[A-Za-z0-9][A-Za-z0-9._#-]{0,63}`, label `ade-computer.task`), `--ephemeral` (the
+  mark is the file `~/.config/ade/computers/<name>/ephemeral`, never a label; `--restart no`; needs a home volume that
+  does not exist yet; `stop` and `rm` remove the container, its network, the home volume and the computer's folder
+  without a question; `rm --keep-home` on it is refused, exit 2), `--from <tag>` (the image `ade-computer-saved:<tag>`,
+  run with `--pull never`; not with `--image`). `list` columns: NAME STATE ADDRESS TASK PROJECT AGE.
+- **Saved images:** `save <name> [<tag>]` commits (paused) to `ade-computer-saved:<tag>`, tag `[a-z0-9][a-z0-9._-]{0,63}`,
+  default the name; refused (exit 1) unless the password is a bind mount at `/run/ade-computer/password` inside a tmpfs
+  at `/run/ade-computer`, the environment has no `ADE_COMPUTER_PASSWORD`, and `docker diff` shows nothing under
+  `/run/ade-computer/` and no `vncpw`.
+  `images` lists TAG SIZE AGE; `rmi <tag> [--yes]` asks first. Never pushed, tagged for a registry or signed in
+  anywhere. `ADE_COMPUTER_SAVED_REPO` names another local repository, and only one named
+  `ade-computer-<...>saved` (else exit 2), so `rmi` cannot remove anyone else's image. `save` acts only on a computer
+  this launcher made (as stop, rm and shell). A saved image holds everything changed outside the home: it is as
+  trusted as whatever used the computer it came from.
+- **Driver additions:** `drv_save`, `drv_saved_exists`, `drv_images`, `drv_rmi`, and what `save` checks: `drv_mounts`,
+  `drv_env`, `drv_diff` (a cloud driver's save must make the same promise: no home, no password, no login).

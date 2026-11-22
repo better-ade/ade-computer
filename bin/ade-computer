@@ -1,7 +1,7 @@
 #!/bin/bash
-# ade-computer: start and manage ADE computers, each one container made from the ade-computer image (story PC2).
+# ade-computer: start and manage ADE computers, each one container made from the ade-computer image (stories PC2, PC3).
 # Contract: .ade/context/computer.md. Bash 3.2 (macOS) and Linux bash; one file; no eval.
-#   up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]
+#   up <name> [--project <dir>] [--task <ref>] [--ephemeral] [--cpus N] [--memory SIZE] [--image REF | --from <tag>]
 #        start (or restart) the computer and print its desktop's address. A new computer gets the container
 #        ade-computer-<name>, the home volume ade-computer-<name>-home, its own random desktop password in
 #        ~/.config/ade/computers/<name>/password (folder 0700, file 0600; mounted read-only into the container as a
@@ -12,8 +12,11 @@
 #        Desktop, services on this machine that listen on localhost (README: What a computer can reach). Limits:
 #        --cpus 2 --memory 4g unless given.
 #        On a running computer up changes nothing and prints its address; on a stopped one it starts it, same home.
-#        Either way a computer keeps the options it was made with.
-#   list                 every computer, running or stopped: its state, project, address and age; never a password
+#        Per project is the default shape: one long-lived computer per project. Per task: --task labels it with a
+#        ticket reference; --ephemeral makes it a throwaway whose fresh home goes with it when it stops (no question;
+#        the mark is kept on this machine, beside its password, never read from the container). --from <tag> starts it
+#        from a saved image (never pulled). Either way a computer keeps the options it was made with.
+#   list                 every computer, running or stopped: its state, address, task, project and age; never a password
 #   open <name>          the address and where its password is kept; at a terminal on a machine with a desktop, it
 #                        opens the address in the browser too
 #   shell <name>         a login shell in the computer, as ade
@@ -22,7 +25,13 @@
 #   ~/.config/ade/computers/<name>/ is here; anything else is "no such computer", exit 4)
 #   rm <name> [--keep-home] [--yes]
 #                        remove it: asks first, saying its home volume and everything in it will be deleted
-#                        (--keep-home keeps the volume); without a terminal it refuses unless --yes is given
+#                        (--keep-home keeps the volume); without a terminal it refuses unless --yes is given; an
+#                        ephemeral computer is removed with its home without a question
+#   save <name> [<tag>]  its installed state as the local image ade-computer-saved:<tag> (default: its name), with
+#                        docker commit, which pauses it. The home volume (the Claude login, keys, project files) is
+#                        never in it; refused when the desktop password could be. Saved images stay on this machine.
+#   images               the saved images, with size and age
+#   rmi <tag> [--yes]    remove a saved image: asks first; without a terminal it refuses unless --yes is given
 # Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
 # as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
 # computer. The Docker calls are the drv_* functions below (a cloud driver would provide the same ones).
@@ -35,6 +44,11 @@ DEFAULT_IMAGE="${ADE_COMPUTER_IMAGE:-ghcr.io/better-ade/ade-computer:${VERSION:-
 CONF="$HOME/.config/ade/computers"
 PORT_FIRST=6080; PORT_LAST=6179
 IN_PW=/run/ade-computer/password
+# the local repository of saved images (ADE_COMPUTER_SAVED_REPO: another name, such as a test's)
+SAVED="${ADE_COMPUTER_SAVED_REPO:-ade-computer-saved}"
+# (another repository only of the launcher's own kind: rmi can never reach an image of anyone else's)
+printf '%s' "$SAVED" | grep -Eq '^ade-computer-[a-z0-9-]*saved$' && [ "$(printf '%s' "$SAVED" | wc -l | tr -d ' ')" = 0 ] ||
+  { echo "ade-computer: ADE_COMPUTER_SAVED_REPO must be ade-computer-<...>saved, not '$SAVED'" >&2; exit 2; }
 # the docker command (ADE_COMPUTER_DOCKER: another path to it, such as a test's fake)
 DOCKER="${ADE_COMPUTER_DOCKER:-docker}"
 
@@ -46,6 +60,9 @@ clean() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
 
 valid_name() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
 need_name() { valid_name "${1:-}" || die 2 "a name is 1 to 31 of a-z, 0-9 and -, starting with a letter or digit: '${1:-}' is not"; }
+valid_tag() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,63}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
+need_tag() { valid_tag "${1:-}" || die 2 "a saved image's tag is 1 to 64 of a-z, 0-9, . _ and -, starting with a letter or digit: '${1:-}' is not"; }
+valid_task() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._#-]{0,63}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
 ctr() { printf 'ade-computer-%s' "$1"; }
 vol() { printf 'ade-computer-%s-home' "$1"; }
 net() { printf 'ade-computer-%s-net' "$1"; }
@@ -67,26 +84,38 @@ drv_stop() { "$DOCKER" stop -t 20 "$(ctr "$1")" > /dev/null; }
 drv_remove() { "$DOCKER" rm -f "$(ctr "$1")" > /dev/null || return 1
   ! "$DOCKER" network inspect "$(net "$1")" > /dev/null 2>&1 || "$DOCKER" network rm "$(net "$1")" > /dev/null; }
 drv_remove_home() { "$DOCKER" volume rm "$(vol "$1")" > /dev/null; }
+drv_env() { "$DOCKER" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(ctr "$1")" 2> /dev/null; }
+drv_mounts() { "$DOCKER" inspect -f '{{range .Mounts}}{{.Type}} {{.Destination}}{{println}}{{end}}' "$(ctr "$1")" 2> /dev/null; }
+drv_diff() { "$DOCKER" diff "$(ctr "$1")" 2> /dev/null; }
+# drv_save <name> <tag>: the computer's own layer and the image under it as SAVED:<tag>, paused while it is copied
+drv_save() { "$DOCKER" commit --pause=true "$(ctr "$1")" "$SAVED:$2" > /dev/null; }
+drv_saved_exists() { "$DOCKER" image inspect "$SAVED:$1" > /dev/null 2>&1; }
+drv_images() { "$DOCKER" images "$SAVED" --format '{{.Tag}}	{{.Size}}	{{.CreatedSince}}'; }
+drv_rmi() { "$DOCKER" image rm "$SAVED:$1" > /dev/null; }
 drv_logs() { "$DOCKER" logs --tail 5 "$(ctr "$1")" 2>&1; }
 drv_shell() { local t=-i; [ -t 0 ] && [ -t 1 ] && t=-it; exec "$DOCKER" exec "$t" -u ade -w /home/ade "$(ctr "$1")" bash -l; }
-# drv_list: one line per computer: name <TAB> state <TAB> port <TAB> age <TAB> project (last: it may be empty)
+# drv_list: one line per computer: name <TAB> state <TAB> port <TAB> age <TAB> task <TAB> project (it may be empty)
 drv_list() { "$DOCKER" ps -a --filter label=ade-computer.name \
-  --format '{{.Label "ade-computer.name"}}	{{.State}}	{{.Label "ade-computer.port"}}	{{.RunningFor}}	{{.Label "ade-computer.project"}}'; }
-# drv_create <name> <image> <port> <cpus> <memory> <password file> [<project dir>]: the container, started
-# (its own network first, so it shares none with another computer; a run that fails leaves no container behind)
-drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="${7:-}" a made=0
+  --format '{{.Label "ade-computer.name"}}	{{.State}}	{{.Label "ade-computer.port"}}	{{.RunningFor}}	{{.Label "ade-computer.task"}}	{{.Label "ade-computer.project"}}'; }
+# drv_create <name> <image> <port> <cpus> <memory> <password file> <project dir or ""> <task or ""> <ephemeral 0|1>
+#   [<pull>]: the container, started. Its own network first, so it shares none with another computer; a run that fails
+#   leaves no container behind. <pull> "never" for a saved image (it is never fetched from a registry).
+drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="$7" task="$8" eph="$9" pull="${10:-}" a made=0 rs=unless-stopped
+  [ "$eph" = 0 ] || rs=no
   if ! "$DOCKER" network inspect "$(net "$n")" > /dev/null 2>&1; then
     "$DOCKER" network create --label "ade-computer.name=$n" "$(net "$n")" > /dev/null || return 1; made=1; fi
-  a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart unless-stopped
+  a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart "$rs"
      --label "ade-computer.name=$n" --label "ade-computer.port=$port" --label "ade-computer.project=$proj"
-     --label "ade-computer.image=$img" --network "$(net "$n")"
+     --label "ade-computer.task=$task" --label "ade-computer.image=$img" --network "$(net "$n")"
      --mount "type=volume,src=$(vol "$n"),dst=/home/ade"
-     --mount "type=bind,src=$pw,dst=$IN_PW,readonly" -e "ADE_COMPUTER_PASSWORD_FILE=$IN_PW"
+     --mount "type=tmpfs,dst=${IN_PW%/*},tmpfs-mode=0755" --mount "type=bind,src=$pw,dst=$IN_PW,readonly"
+     -e "ADE_COMPUTER_PASSWORD_FILE=$IN_PW"
      -e "ADE_COMPUTER_ORIGINS=http://127.0.0.1:$port http://localhost:$port"
      -p "127.0.0.1:$port:6080" --cpus "$cpus" --memory "$mem" --shm-size 1g)
   [ -z "$proj" ] || a+=(--mount "type=bind,src=$proj,dst=/home/ade/Project/$(basename "$proj")")
   # a host that is not uid 1000 (Linux): the password file is 0640 and the container's ade gets this user's group
   [ "$PW_GROUP" = "" ] || a+=(--group-add "$PW_GROUP")
+  [ -z "$pull" ] || a+=(--pull "$pull")
   "$DOCKER" "${a[@]}" -- "$img" > /dev/null && return 0
   "$DOCKER" rm -f "$(ctr "$n")" > /dev/null 2>&1
   [ "$made" = 0 ] || "$DOCKER" network rm "$(net "$n")" > /dev/null 2>&1
@@ -175,21 +204,28 @@ $(protected)
 EOF2
   echo "$r"; }
 
-cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" opts=0 s port
+cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" has_img=0 from="" pull="" task="" eph=0 opts=0 s port
   need_name "$name"; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || usage; proj="$2"; has_proj=1; opts=1; shift 2 ;;
       --cpus) [ $# -ge 2 ] || usage; cpus="$2"; opts=1; shift 2 ;;
       --memory) [ $# -ge 2 ] || usage; mem="$2"; opts=1; shift 2 ;;
-      --image) [ $# -ge 2 ] || usage; img="$2"; opts=1; shift 2 ;;
+      --image) [ $# -ge 2 ] || usage; img="$2"; has_img=1; opts=1; shift 2 ;;
+      --from) [ $# -ge 2 ] || usage; from="$2"; need_tag "$from"; opts=1; shift 2 ;;
+      --task) [ $# -ge 2 ] || usage; task="$2"; opts=1; shift 2
+        valid_task "$task" || die 2 "--task: a ticket reference is 1 to 64 of A-Z, a-z, 0-9, . _ # and -, starting with a letter or digit: '$task' is not" ;;
+      --ephemeral) eph=1; opts=1; shift ;;
       *) die 2 "up: unknown option '$1'" ;;
     esac; done
   printf '%s' "$cpus" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,2})?$' && [ "$cpus" != 0 ] || die 2 "--cpus: a number such as 2 or 1.5, not '$cpus'"
   printf '%s' "$mem" | grep -Eq '^[1-9][0-9]{0,5}[mMgG]$' || die 2 "--memory: a size such as 4g or 512m, not '$mem'"
   printf '%s' "$img" | grep -Eq '^[a-z0-9][a-z0-9._/:@-]{0,254}$' || die 2 "--image: '$img' is not an image reference"
   [ "$has_proj" = 0 ] || proj="$(check_project "$proj")" || exit 2
+  [ -z "$from" ] || [ "$has_img" = 0 ] || die 2 "up: --from and --image are one or the other"
+  [ -z "$from" ] || { img="$SAVED:$from"; pull=never; }
   drv_ready
+  [ -z "$from" ] || drv_saved_exists "$from" || die 2 "--from: there is no saved image $SAVED:$from (ade-computer images)"
   s="$(drv_state "$name")"
   case "$s" in
     running) [ "$opts" = 0 ] || say "$name is already running and keeps the options it was made with (rm it and up it again to change them)"
@@ -200,20 +236,27 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
       say "starting $name (its home is kept)"; make_password "$name"
       drv_start "$name" || die 1 "docker could not start $(ctr "$name")"; wait_healthy "$name"; show "$name"; return 0 ;;
   esac
+  [ "$eph" = 0 ] || ! drv_home_exists "$name" || die 2 "--ephemeral needs a fresh home, and $(vol "$name") is there; rm it first or use another name"
   make_password "$name"
+  # the ephemeral mark lives here, beside the password (a stale one from an earlier computer of this name goes)
+  if [ "$eph" = 1 ]; then : > "$(pwdir "$name")/ephemeral" || die 1 "cannot mark $name ephemeral"; else rm -f "$(pwdir "$name")/ephemeral"; fi
   port="$(free_port)" || die 1 "no free port on 127.0.0.1 from $PORT_FIRST to $PORT_LAST"
   say "starting $name from $(clean "$img") on 127.0.0.1:$port$([ -z "$proj" ] || echo ", sharing $(clean "$proj")")"
-  drv_create "$name" "$img" "$port" "$cpus" "$mem" "$(pwdir "$name")/password" "$proj" || die 1 "docker could not start $(ctr "$name")"
+  [ "$eph" = 0 ] || say "$name is ephemeral: stop or rm deletes it with its home, without asking"
+  drv_create "$name" "$img" "$port" "$cpus" "$mem" "$(pwdir "$name")/password" "$proj" "$task" "$eph" "$pull" || die 1 "docker could not start $(ctr "$name")"
   wait_healthy "$name"; show "$name"
 }
 
-cmd_list() { local n s p port age
+cmd_list() { local n s p port age t
   drv_ready
-  printf '%-20s %-9s %-28s %-24s %s\n' NAME STATE ADDRESS PROJECT AGE
-  drv_list | while IFS='	' read -r n s port age p; do
+  printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
+  # the task and the project may be empty: the fields are split by hand, so an empty one keeps its place
+  drv_list | while IFS= read -r line; do
+    n="${line%%	*}"; line="${line#*	}"; s="${line%%	*}"; line="${line#*	}"; port="${line%%	*}"; line="${line#*	}"
+    age="${line%%	*}"; line="${line#*	}"; t="${line%%	*}"; p="${line#*	}"
     [ -n "$n" ] || continue
-    n="$(clean "$n")"; s="$(clean "$s")"; port="$(clean "$port")"; age="$(clean "$age")"; p="$(clean "$p")"
-    printf '%-20s %-9s %-28s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${p:--}" "$age"
+    n="$(clean "$n")"; s="$(clean "$s")"; port="$(clean "$port")"; age="$(clean "$age")"; t="$(clean "$t")"; p="$(clean "$p")"
+    printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${t:--}" "${p:--}" "$age"
   done; }
 
 need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
@@ -236,7 +279,15 @@ cmd_shell() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
   [ "$(drv_state "$1")" = running ] || die 1 "$1 is not running; ade-computer up $1 starts it"
   drv_shell "$1"; }
 
+# remove_all <name>: the container (if any), its network, its home and its folder here
+remove_all() { [ -z "$(drv_state "$1")" ] || drv_remove "$1" || die 1 "docker could not remove $(ctr "$1")"
+  ! drv_home_exists "$1" || drv_remove_home "$1" || die 1 "docker could not remove $(vol "$1")"
+  rm -rf "$(pwdir "$1")"; }
+# ephemeral <name>: marked so on this machine, at up --ephemeral (a file beside its password); a label an image
+# carries never counts
+ephemeral() { [ -f "$(pwdir "$1")/ephemeral" ] && [ ! -L "$(pwdir "$1")/ephemeral" ]; }
 cmd_stop() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
+  if ephemeral "$1"; then remove_all "$1"; say "$1 was ephemeral: it is removed, with its home"; return 0; fi
   drv_stop "$1" || die 1 "docker could not stop $(ctr "$1")"; say "$1 is stopped; its home is kept (ade-computer up $1 starts it again)"; }
 
 # ask <question>: yes only for "yes" typed at this terminal (nothing in the environment can answer for the owner)
@@ -249,6 +300,9 @@ cmd_rm() { local name="${1:-}" keep=0 yes=0 what
   drv_ready
   [ -n "$(drv_state "$name")" ] || drv_home_exists "$name" || die 4 "there is no computer $name (ade-computer list)"
   owned "$name"
+  if ephemeral "$name"; then
+    [ "$keep" = 0 ] || die 2 "$name is ephemeral: it has no home to keep; rm $name removes it with its home"
+    remove_all "$name"; say "$name was ephemeral: it is removed, with its home"; return 0; fi
   if [ "$keep" = 1 ]; then what="Remove the computer $name? Its home volume $(vol "$name") is kept."
   else what="Remove the computer $name? Its home volume $(vol "$name") and everything in it will be deleted."; fi
   if [ "$yes" = 0 ]; then
@@ -263,6 +317,36 @@ cmd_rm() { local name="${1:-}" keep=0 yes=0 what
   else say "$name is removed; its home $(vol "$name") is kept (ade-computer up $name uses it again)"; fi
 }
 
+cmd_save() { local name="${1:-}" tag="${2:-${1:-}}" bad
+  [ $# -ge 1 ] && [ $# -le 2 ] || usage; need_name "$name"; need_tag "$tag"; need_computer "$name"; owned "$name"
+  # the password is only ever a file mounted from this machine: it must not be in the computer's own layer, its
+  # environment, or anywhere a commit could take it from
+  # (the password's folder is a tmpfs, so not even the file's empty mountpoint is in the computer's own layer)
+  drv_mounts "$name" | grep -qx "bind $IN_PW" && drv_mounts "$name" | grep -qx "tmpfs ${IN_PW%/*}" ||
+    die 1 "save: $name does not have its password mounted as a file at $IN_PW inside a tmpfs, so it could be inside; not saved (a computer made before PC3: rm --keep-home it and up it again)"
+  drv_env "$name" | grep -q '^ADE_COMPUTER_PASSWORD=' && die 1 "save: $name has its desktop password in its environment; not saved"
+  bad="$(drv_diff "$name" | awk '{print $2}' | grep -E "^${IN_PW%/*}/|/vncpw\$" | head -3)"
+  [ -z "$bad" ] || die 1 "save: $name's own layer holds $(echo $bad), where a password could be; not saved"
+  say "saving $name as $SAVED:$tag (it is paused while it is copied); the home (the Claude login, keys and project files) is not in the saved image"
+  drv_save "$name" "$tag" || die 1 "docker could not save $name"
+  say "saved: ade-computer up <name> --from $tag starts a computer from it"; }
+
+cmd_images() { local t z a
+  [ $# = 0 ] || usage; drv_ready
+  printf '%-30s %-10s %s\n' TAG SIZE AGE
+  drv_images | while IFS='	' read -r t z a; do [ -n "$t" ] && printf '%-30s %-10s %s\n' "$t" "$z" "$a"; done; }
+
+cmd_rmi() { local tag="${1:-}" yes=0
+  need_tag "$tag"; shift
+  while [ $# -gt 0 ]; do case "$1" in --yes) yes=1 ;; *) die 2 "rmi: unknown option '$1'" ;; esac; shift; done
+  drv_ready; drv_saved_exists "$tag" || die 4 "there is no saved image $SAVED:$tag (ade-computer images)"
+  if [ "$yes" = 0 ]; then
+    has_tty || die 2 "rmi asks first and there is no terminal to ask at; add --yes to remove $SAVED:$tag"
+    ask "Remove the saved image $SAVED:$tag? Type yes:" || { say "nothing removed"; return 0; }
+  fi
+  drv_rmi "$tag" || die 1 "docker could not remove $SAVED:$tag (a computer made from it must be removed first)"
+  say "$SAVED:$tag is removed"; }
+
 case "${1:-}" in
   up) shift; cmd_up "$@" ;;
   list) [ $# = 1 ] || usage; cmd_list ;;
@@ -270,6 +354,9 @@ case "${1:-}" in
   shell) shift; cmd_shell "$@" ;;
   stop) shift; cmd_stop "$@" ;;
   rm) shift; cmd_rm "$@" ;;
+  save) shift; cmd_save "$@" ;;
+  images) shift; cmd_images "$@" ;;
+  rmi) shift; cmd_rmi "$@" ;;
   -h|--help|help) usage ;;
   *) usage ;;
 esac
