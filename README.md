@@ -42,7 +42,7 @@ pinned to a version), everything else is in `image/versions.env`, downloaded ove
 against a sha256 before use. One download has no published hash: the Chromium build that Playwright fetches for the
 pinned Playwright MCP.
 
-- **ADE:** `ade` from ade-cli's release v0.2.0, checked against the pinned sha256 and against the one that release's
+- **ADE:** `ade` from ade-cli's release v0.2.2, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
 - **Claude Code** at a pinned version, with its own updater off and ade's daily `claude update` off
