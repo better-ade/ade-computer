@@ -59,19 +59,62 @@ breaking change and needs a new major version.
 - **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command); `ADE_COMPUTER_TEST=1` with
   `ADE_COMPUTER_TEST_TTY` (a file standing in for the terminal's answer; tests only).
 
-## Drivers (later: a cloud computer)
-The launcher's Docker calls are the `drv_*` functions in `bin/ade-computer`. A second driver (a cloud desktop, later)
-provides the same, for a computer named `<name>`:
-- `drv_ready`: the driver can be used here (else one line, exit 3);
-- `drv_create`: start a new computer with its home, its password hand-off, its limits and (if named) the project;
-- `drv_start`, `drv_stop`, `drv_remove`, `drv_remove_home`: start a stopped one, stop it, remove it, remove its home;
-- `drv_state`, `drv_health`, `drv_label`: running or not, healthy or not, its recorded settings (port, project);
-- `drv_list`: every computer, one line each: name, state, address port, age, project;
-- `drv_shell`: a login shell as `ade`;
-- the desktop address (`http://127.0.0.1:<port>/` here; for a remote computer, the address the owner opens, never
-  reachable without the password) and the **password hand-off**: the password reaches the computer as a file only
-  `ade` reads, never on a command line, in an environment a status command shows, or in a saved image.
-A driver's machine is installed with `image/install.sh --tools` (and `--desktop` where it has no desktop).
+## Drivers
+Where a computer runs is chosen once, at `up`: on this machine (the Docker driver, the `drv_*` functions in
+`bin/ade-computer`) or on Fly.io (`--on fly`: the `fly_*` functions in `lib/ade-computer-fly.sh`, loaded only for a
+computer on Fly). A record `~/.config/ade/computers/<name>/fly` (0600) marks a Fly computer; every command looks for
+it first, and without one nothing of the Fly driver is loaded and `fly` is never run. A driver provides, for a
+computer named `<name>`:
+- **ready:** it can be used here, else one line and exit 3 (`drv_ready`; `fly_ready`: `fly` installed and
+  `fly auth whoami` succeeds);
+- **create:** a new computer with its home, its password hand-off and its limits (`drv_create`; `fly_up`, which
+  first says what it creates and what it costs and asks);
+- **start, stop, remove:** `drv_start`, `drv_stop`, `drv_remove`, `drv_remove_home`; `fly_up_again`, `fly_stop`,
+  `fly_rm` (the Machine, the volume and the app, named and asked for together);
+- **state and list:** `drv_state`, `drv_health`, `drv_label`, `drv_list`; `fly_state`, `fly_healthy`, `fly_list`
+  (name, state, region);
+- **address:** where the owner opens the desktop: `http://127.0.0.1:<port>/` (Docker: published there; Fly: a tunnel
+  `fly_open` keeps open on 127.0.0.1 until Ctrl-C), never reachable without the password;
+- **shell:** a login shell as `ade` (`drv_shell`; `fly_shell`);
+- **the password hand-off:** the password reaches the computer as a file only `ade` reads, never on a command line,
+  in an environment a status command shows, in the launcher's output, or in a saved image.
+A machine with no image of its own is installed with `image/install.sh --tools` (and `--desktop` where it has no
+desktop).
+
+## The Fly.io driver (PC4)
+- **Settings:** `ADE_COMPUTER_FLY_ORG` (an organisation slug, `[a-z0-9][a-z0-9-]{0,62}`) and
+  `ADE_COMPUTER_FLY_REGION` (`[a-z]{3}`), named once by the owner, never guessed; `ADE_COMPUTER_FLY` (the fly command;
+  default `fly`, else `flyctl`). Every value is checked with `LC_ALL=C` patterns that refuse any control character
+  before `fly` is called, and reaches it as `--flag=value` or after `--`.
+- **`up <name> --on fly`** `[--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB] [--image REF]
+  [--yes]`; the name is also a Fly name: not ending in `-`, no `--`. Defaults: `shared`, 2 CPUs, 4096 MB, a 10 GB home.
+  It prints the app, the Machine's size, the volume's size, the region and the price from `lib/fly-prices.txt` (with
+  its date and page) and asks; only a person at the terminal answers (`/dev/tty`; no setting, test or other, stands in
+  for them); without a terminal it refuses (exit 2) unless `--yes`.
+- **What it makes:** the app `ade-computer-<name>-<6 hex>` (`fly apps create`), the secret `ADE_COMPUTER_PW_B64`
+  (`fly secrets import --stage`, the base64 password on standard input), the volume `ade_home` (`--scheduled-snapshots=false`),
+  the Machine (`fly machine run`, named as the app, metadata `ade_computer=<name>`, `--restart=on-failure`, the image
+  built by Fly's builder from `image/` unless `--image`), the password as the file `/run/ade-computer/password`
+  (`--file-secret`, with `ADE_COMPUTER_PASSWORD_FILE`). **No public address:** no `-p`, no services, no
+  `fly ips allocate`; `fly ips list` is checked after the Machine is made, and an address stops it and fails `up`.
+- **In the Machine:** its command gives `/home/ade` and the password file to uid 1000, drops `ADE_COMPUTER_PW_B64`
+  from the environment, forwards `fly-local-6pn:6080` to noVNC on `127.0.0.1:6080`, and runs `ade-computer-start` as
+  `ade`. `up` waits for `ade-computer-health` (through `fly machine exec`) to say `healthy`.
+- **The record** `~/.config/ade/computers/<name>/fly`: `driver`, `app`, `org`, `region`, `cpus`, `memory`, `kind`,
+  `home`, `made` (`app`, `volume`, `machine`: what exists at Fly), `machine`, `volume`. Written before anything is
+  made, so a half-made computer is listed (`half-made`) and `rm` deletes exactly what was made. Checked in full before
+  each command; a line that is not one of these stops it before `fly` runs. No token, no password.
+- **list:** a Fly computer's row is `NAME STATE fly:<region> - - -` (STATE as Fly says: `started`, `stopped`, ...).
+- **open:** `fly proxy --bind-addr=127.0.0.1 -- <port>:6080`, the first free port from 6180 to 6279, until Ctrl-C;
+  the tunnel ends with `open`. **shell:** `fly ssh console --user=root --command="su -l ade"`.
+- **stop** stops the Machine and says the volume (and the stopped Machine's root filesystem) still costs money.
+  **rm** names the Machine, the volume and the app, asks, and deletes exactly those; `--keep-home` is refused.
+- **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`.
+- **Exit codes** as for Docker, with fly in Docker's place: 1 fly failed (or a record is not one); 3 fly missing or
+  not signed in.
+- **If the launcher is lost:** everything is in the Fly app `ade-computer-<name>-<hex>`: in Fly's dashboard, open the
+  organisation, delete each such app (which deletes its Machine, volume, snapshots and secrets), or
+  `fly apps destroy <app>`.
 
 ## Task computers and saved images (PC3)
 - **More of `up`:** `--task <ref>` (`[A-Za-z0-9][A-Za-z0-9._#-]{0,63}`, label `ade-computer.task`), `--ephemeral` (label

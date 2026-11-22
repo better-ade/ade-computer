@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Computers on Fly.io (PC4): `up <name> --on fly` makes a Fly app, Machine and home volume in the organisation and
+  region the owner names (`ADE_COMPUTER_FLY_ORG`, `ADE_COMPUTER_FLY_REGION`), with no public address, after saying
+  what it creates and what Fly charges (`lib/fly-prices.txt`, 2026-11-22) and asking; `list`, `open` (a tunnel on
+  127.0.0.1), `shell`, `stop` and `rm` work for it. The password reaches the Machine as a file through a Fly secret
+  sent on standard input. The Fly driver is `lib/ade-computer-fly.sh`, loaded only for a computer on Fly.
+
 ## 0.1.0
 
 - The image (PC1): Ubuntu 24.04 pinned by digest, an XFCE desktop through noVNC on port 6080 behind a password
