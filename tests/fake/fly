@@ -1,0 +1,48 @@
+#!/bin/bash
+# A fake fly (flyctl) for tests/test_fly.sh: no network, no account. State lives in FAKE_FLY_DIR: apps/<app>/ (machine,
+# state, volume, ips). Every call is appended to calls (its arguments, space-separated, as given), its working folder
+# to cwds and its standard input to stdin/<call number> (not for proxy and ssh, which are interactive).
+# Told what to do: FAKE_FLY_DIR/signed_out (auth whoami fails), rc.<cmd>-<sub> (that exit code, nothing done),
+# out.<cmd>-<sub> (printed in place of the usual output), ips (what ips list prints), health (what machine exec
+# prints; default healthy), proxy_seconds (how long proxy listens; default until killed).
+set -u
+F="${FAKE_FLY_DIR:?}"; mkdir -p "$F/apps" "$F/stdin"
+{ printf '%s ' "$@"; echo; } >> "$F/calls"
+N="$(wc -l < "$F/calls" | tr -d ' ')"
+pwd >> "$F/cwds"
+key="${1:-}-${2:-}"
+case "$key" in proxy-*|ssh-*) ;; *) cat > "$F/stdin/$N" ;; esac
+[ ! -e "$F/rc.$key" ] || exit "$(cat "$F/rc.$key")"
+[ ! -e "$F/out.$key" ] || { cat "$F/out.$key"; exit 0; }
+arg() { local a; for a in "$@"; do case "$a" in "--$W="*) printf '%s' "${a#--$W=}"; return ;; esac; done; }
+app() { W=app arg "$@"; }
+last() { printf '%s' "${@: -1}"; }
+A="$(app "$@")"; D="$F/apps/$A"
+case "$key" in
+  auth-whoami) [ ! -e "$F/signed_out" ] || { echo "Error: not signed in (fake)" >&2; exit 1; }; echo "owner@example.invalid FAKE-TOKEN-NEVER-SHOWN" ;;
+  apps-create) n="$(W=name arg "$@")"; [ -n "$n" ] && [ ! -d "$F/apps/$n" ] || exit 1; mkdir -p "$F/apps/$n"; echo "New app created: $n" ;;
+  apps-destroy) n="$(last "$@")"; [ -d "$F/apps/$n" ] || exit 1; rm -rf "$F/apps/$n"; echo "Destroyed app $n" ;;
+  secrets-import) [ -d "$D" ] || exit 1; cp "$F/stdin/$N" "$D/secrets" ;;
+  volumes-create) [ -d "$D" ] || exit 1; echo vol_fake0123abcd > "$D/volume"
+    printf '{\n  "id": "vol_fake0123abcd",\n  "name": "%s",\n  "size_gb": 10\n}\n' "$(last "$@")" ;;
+  volumes-list) [ -d "$D" ] || exit 1; if [ -e "$D/volume" ]; then printf '[\n  {\n    "id": "%s",\n    "name": "ade_home"\n  }\n]\n' "$(cat "$D/volume")"; else echo '[]'; fi ;;
+  volumes-destroy) [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$(last "$@")" ] || exit 1; rm -f "$D/volume" ;;
+  machine-run) [ -d "$D" ] || exit 1; echo 0123456789abcd > "$D/machine"; echo started > "$D/state"; echo "Machine started" ;;
+  machine-list) [ -d "$D" ] || exit 1
+    case " $* " in
+      *" --quiet "*) [ ! -e "$D/machine" ] || cat "$D/machine" ;;
+      *) if [ -e "$D/machine" ]; then printf '[\n  {\n    "id": "%s",\n    "state": "%s",\n    "region": "ams",\n    "config": {"metadata": {"ade_computer": "x"}}\n  }\n]\n' "$(cat "$D/machine")" "$(cat "$D/state")"
+         else echo '[]'; fi ;;
+    esac ;;
+  machine-stop) [ -e "$D/machine" ] || exit 1; echo stopped > "$D/state" ;;
+  machine-start) [ -e "$D/machine" ] || exit 1; echo started > "$D/state" ;;
+  machine-destroy) [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$(last "$@")" ] || exit 1; rm -f "$D/machine" "$D/state" ;;
+  machine-exec) [ -e "$D/machine" ] || exit 1; if [ -e "$F/health" ]; then cat "$F/health"; else echo healthy; fi ;;
+  ips-list) [ -d "$D" ] || exit 1; if [ -e "$F/ips" ]; then cat "$F/ips"; else echo '[]'; fi ;;
+  proxy-*) p="$(last "$@")"; p="${p%%:*}"; echo $$ > "$F/proxy.pid"
+    exec python3 -I -c 'import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5)
+time.sleep(float(sys.argv[2]))' "$p" "$(cat "$F/proxy_seconds" 2> /dev/null || echo 3600)" ;;
+  ssh-console) echo "fake ssh" ;;
+  *) exit 0 ;;
+esac

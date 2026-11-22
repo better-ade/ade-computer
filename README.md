@@ -3,7 +3,8 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.10`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
+Status: version `0.1.10`. The image (PC1), the launcher (PC2), task computers with saved images (PC3) and computers
+on Fly.io (PC4) are built.
 See `docs/stories/`. Clone this repo (`git clone https://github.com/better-ade/ade-computer`) and run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
@@ -284,6 +285,65 @@ A computer is a container, not a separate machine, and it is not fully walled of
 - **Meanwhile:** while a computer runs an agent you do not trust, do not run sensitive services on this machine that
   listen on localhost (databases, admin pages, development servers holding real data), and stop the computers you do
   not need.
+
+### On Fly.io
+
+A computer can run on a [Fly.io](https://fly.io) Machine instead of this machine: the same image, its home on a Fly
+volume, its desktop reached only through a tunnel to `127.0.0.1` here. **It costs money while it exists**, and you
+sign in to Fly.io yourself (`fly auth login`); the launcher never sees, prints or stores a token.
+
+```
+export ADE_COMPUTER_FLY_ORG=<your organisation slug>   # fly orgs list; named once, never guessed
+export ADE_COMPUTER_FLY_REGION=ams                     # fly platform regions
+bin/ade-computer up demo --on fly        # says what it creates and what Fly charges, then asks
+bin/ade-computer list                    # demo  started  fly:ams  ...
+bin/ade-computer open demo               # http://127.0.0.1:6180/ through a tunnel, open until Ctrl-C
+bin/ade-computer shell demo              # a terminal in it, as ade
+bin/ade-computer stop demo               # stopped; the volume still costs money while it exists
+bin/ade-computer rm demo                 # names the Machine, the volume and the app, asks, deletes exactly those
+```
+
+What `up --on fly` makes, in your organisation and region: one Fly app `ade-computer-<name>-<6 hex>` (app names are
+global on Fly), one Machine (`shared-cpu-2x`, 4096 MB unless `--cpus`, `--memory`, `--cpu-kind performance`) and one
+10 GB volume `ade_home` at `/home/ade` (`--home-size`; Fly's scheduled snapshots off). The image is built by Fly's
+builder from this repo's `image/` (Fly's Machines are x86_64; nothing is pushed from here and nothing is made public);
+`--image` takes one you put in `registry.fly.io/<app>` yourself. Without a terminal `up` refuses unless `--yes`.
+
+- **No public address:** no IP is allocated and no public service is declared; `up` checks `fly ips list` and stops
+  the Machine if an address is there. Inside your organisation's private network the desktop answers on port 6080,
+  behind its password; `open` reaches it with `fly proxy`, bound to `127.0.0.1`.
+- **The password** is made as for a local computer (`~/.config/ade/computers/<name>/password`) and reaches the Machine
+  as a file, through a Fly secret sent on standard input (`fly secrets import`), never on a command line. Fly never
+  shows a secret's value, but anyone who can `fly ssh console` into the app is root there and can read the file.
+- **What it costs** (Fly's pricing page on 2026-11-22, kept in `lib/fly-prices.txt` and printed before `up` creates
+  anything): about $25.40 per 30 days while the default Machine runs in iad or ewr (other regions up to about 1.6
+  times that; `performance` with 2 CPUs and 4 GB: $66.00); the volume $0.15/GB/month, $1.50 for 10 GB, running,
+  stopped or detached; a stopped Machine $0.15/GB/month of its root filesystem (about $0.90 for this image). So a
+  stopped computer **still costs money** (about $2.40 a month) until `rm`. Check Fly's pricing page for today's price.
+- **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`, no `rm --keep-home`.
+- **Where it is recorded:** `~/.config/ade/computers/<name>/fly` (0600): the app, organisation, region, sizes and
+  ids, written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm`
+  removes what was made.
+- **If the launcher is lost:** in Fly's dashboard (fly.io/dashboard), open the organisation and delete each app named
+  `ade-computer-...`; deleting an app deletes its Machine, volume, snapshots and secrets. From a terminal:
+  `fly apps list`, then `fly apps destroy <app>`.
+
+#### Owner check
+
+This needs your Fly.io account and costs a little (cents for an hour). From a clone of this repo:
+
+1. `fly auth login` (in your browser), then `fly auth whoami` shows you.
+2. `export ADE_COMPUTER_FLY_ORG=<your org slug> ADE_COMPUTER_FLY_REGION=<a region near you>`.
+3. `bin/ade-computer up demo --on fly`: read what it creates and the price, type `yes`. The first time, Fly's builder
+   builds the image (several minutes); `up` ends with `demo is up on Fly.io`.
+4. `fly ips list --app=<the app it named>` shows no address.
+5. `bin/ade-computer open demo`: open the `http://127.0.0.1:...` address it prints, type the password from
+   `~/.config/ade/computers/demo/password`, see the desktop. Ctrl-C ends the tunnel.
+6. `bin/ade-computer shell demo`: `whoami` says `ade`; `exit`.
+7. `bin/ade-computer stop demo`, then `bin/ade-computer list` shows it `stopped`.
+8. `bin/ade-computer rm demo`, type `yes`.
+9. In Fly's dashboard, the organisation has no `ade-computer-demo-...` app, Machine or volume left
+   (`fly apps list` agrees).
 
 ## Checks
 

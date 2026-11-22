@@ -32,9 +32,15 @@
 #                        never in it; refused when the desktop password could be. Saved images stay on this machine.
 #   images               the saved images, with size and age
 #   rmi <tag> [--yes]    remove a saved image: asks first; without a terminal it refuses unless --yes is given
+# On Fly.io (PC4; lib/ade-computer-fly.sh, loaded only for a computer on Fly):
+#   up <name> --on fly [--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB] [--image REF] [--yes]
+#        a Fly app, Machine and home volume in ADE_COMPUTER_FLY_ORG and ADE_COMPUTER_FLY_REGION, with no public
+#        address. It says what it creates and what Fly charges, and asks first; without a terminal it refuses unless
+#        --yes. list, open (a tunnel on 127.0.0.1 until Ctrl-C), shell, stop and rm work for it; save does not.
 # Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
 # as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
-# computer. The Docker calls are the drv_* functions below (a cloud driver would provide the same ones).
+# computer. On Fly: 1 fly failed; 3 fly missing or not signed in. The Docker calls are the drv_* functions below;
+# the Fly calls are the fly_* functions of lib/ade-computer-fly.sh.
 set -u
 unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer
@@ -129,6 +135,13 @@ drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="
 }
 # ---------------------------------------------------------------------------------------------------------------
 
+# --- where a computer runs: a record ~/.config/ade/computers/<name>/fly says Fly.io (the Fly driver is a separate
+# file, loaded only then); anything else is the Docker driver above ---------------------------------------------
+on_fly() { [ -f "$(pwdir "$1")/fly" ]; }
+fly_names() { local f n; for f in "$CONF"/*/fly; do [ -f "$f" ] || continue; n="${f%/fly}"; n="${n##*/}"; valid_name "$n" && echo "$n"; done; }
+fly_load() { [ -n "${FLY_LOADED:-}" ] && return 0; . "$here/../lib/ade-computer-fly.sh" || die 1 "cannot load $here/../lib/ade-computer-fly.sh"; FLY_LOADED=1; }
+# ---------------------------------------------------------------------------------------------------------------
+
 # the password: Docker Desktop (macOS) lets the container read a 0600 file; on Linux the container's ade (uid 1000)
 # reads it as its owner when this user is uid 1000, else through this user's own group (file 0640, folder 0700)
 PW_GROUP=""; PW_MODE=600
@@ -211,6 +224,7 @@ EOF2
   echo "$r"; }
 
 cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" has_img=0 from="" pull="" task="" eph=0 opts=0 s port
+  local on="" yes=0 kind=shared home=10 flyonly=""
   need_name "$name"; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -222,8 +236,18 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
       --task) [ $# -ge 2 ] || usage; task="$2"; opts=1; shift 2
         valid_task "$task" || die 2 "--task: a ticket reference is 1 to 64 of A-Z, a-z, 0-9, . _ # and -, starting with a letter or digit: '$task' is not" ;;
       --ephemeral) eph=1; opts=1; shift ;;
+      --on) [ $# -ge 2 ] || usage; on="$2"; shift 2; [ "$on" = fly ] || die 2 "--on: fly is the one place besides this machine, not '$on'" ;;
+      --yes) yes=1; flyonly="$flyonly --yes"; shift ;;
+      --cpu-kind) [ $# -ge 2 ] || usage; kind="$2"; opts=1; flyonly="$flyonly --cpu-kind"; shift 2 ;;
+      --home-size) [ $# -ge 2 ] || usage; home="$2"; opts=1; flyonly="$flyonly --home-size"; shift 2 ;;
       *) die 2 "up: unknown option '$1'" ;;
     esac; done
+  if [ "$on" = fly ] || on_fly "$name"; then
+    [ "$has_proj" = 0 ] && [ -z "$task" ] && [ "$eph" = 0 ] && [ -z "$from" ] ||
+      die 2 "up on Fly: --project, --task, --ephemeral and --from are for computers on this machine only"
+    fly_load; [ "$has_img" = 1 ] || img=""
+    fly_up "$name" "$cpus" "$mem" "$img" "$kind" "$home" "$yes" "$opts"; return; fi
+  [ -z "$flyonly" ] || die 2 "up:$flyonly: only with --on fly"
   printf '%s' "$cpus" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,2})?$' && [ "$cpus" != 0 ] || die 2 "--cpus: a number such as 2 or 1.5, not '$cpus'"
   printf '%s' "$mem" | grep -Eq '^[1-9][0-9]{0,5}[mMgG]$' || die 2 "--memory: a size such as 4g or 512m, not '$mem'"
   printf '%s' "$img" | grep -Eq '^[a-z0-9][a-z0-9._/:@-]{0,254}$' || die 2 "--image: '$img' is not an image reference"
@@ -253,8 +277,12 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
   wait_healthy "$name"; show "$name"
 }
 
-cmd_list() { local n s p port age t
-  drv_ready
+cmd_list() { local n s p port age t fly
+  fly="$(fly_names)"
+  if [ -z "$fly" ]; then drv_ready
+  else fly_load; ( fly_ready ) || say "the states of the computers on Fly.io are unknown until fly works here" >&2
+    { command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; } || { say "Docker is not running here: only the computers on Fly.io are listed" >&2; fly_list_rows $fly; return; }
+  fi
   printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
   # the task and the project may be empty: the fields are split by hand, so an empty one keeps its place
   drv_list | while IFS= read -r line; do
@@ -263,7 +291,11 @@ cmd_list() { local n s p port age t
     [ -n "$n" ] || continue
     n="$(clean "$n")"; s="$(clean "$s")"; port="$(clean "$port")"; age="$(clean "$age")"; t="$(clean "$t")"; p="$(clean "$p")"
     printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${t:--}" "${p:--}" "$age"
-  done; }
+  done
+  [ -z "$fly" ] || FLY_HEADER=1 fly_list_rows $fly; }
+# fly_list_rows <name>...: the Fly computers' rows (ADDRESS says where: fly:<region>; open makes the tunnel)
+fly_list_rows() { local n s r; [ -n "${FLY_HEADER:-}" ] || printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
+  fly_list "$@" | while IFS='	' read -r n s r; do printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "fly:$r" - - -; done; }
 
 need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
 # owned <name>: a computer this launcher made: its folder (the host-side record) is here and, when its container
@@ -271,17 +303,23 @@ need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || d
 owned() { [ -d "$(pwdir "$1")" ] && [ ! -L "$(pwdir "$1")" ] || die 4 "there is no computer $1 made by this launcher here (no $(pwdir "$1"))"
   [ -z "$(drv_state "$1")" ] || [ "$(drv_label "$1" name)" = "$1" ] || die 4 "the container $(ctr "$1") was not made by this launcher for $1; not touched"; }
 
-cmd_open() { local a; [ $# = 1 ] || usage; need_computer "$1"
+cmd_open() { local a; [ $# = 1 ] || usage; need_name "$1"
+  if on_fly "$1"; then fly_load; fly_open "$1"; return; fi
+  need_computer "$1"
   a="$(address "$1")"
   echo "$a"; echo "  password: $(pwdir "$1")/password"
   [ "$(drv_state "$1")" = running ] || say "$1 is not running; ade-computer up $1 starts it"
+  open_browser "$a"; }
+open_browser() {
   if [ -t 1 ] || [ "${ADE_COMPUTER_OPEN:-}" = 1 ]; then
-    if [ "$(uname -s)" = Darwin ]; then open "$a"
-    elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open > /dev/null 2>&1; then xdg-open "$a" > /dev/null 2>&1 &
+    if [ "$(uname -s)" = Darwin ]; then open "$1"
+    elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open > /dev/null 2>&1; then xdg-open "$1" > /dev/null 2>&1 &
     fi
   fi; }
 
-cmd_shell() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
+cmd_shell() { [ $# = 1 ] || usage; need_name "$1"
+  if on_fly "$1"; then fly_load; fly_shell "$1"; return; fi
+  need_computer "$1"; owned "$1"
   [ "$(drv_state "$1")" = running ] || die 1 "$1 is not running; ade-computer up $1 starts it"
   drv_shell "$1"; }
 
@@ -292,7 +330,9 @@ remove_all() { [ -z "$(drv_state "$1")" ] || drv_remove "$1" || die 1 "docker co
 # ephemeral <name>: marked so on this machine, at up --ephemeral (a file beside its password); a label an image
 # carries never counts
 ephemeral() { [ -f "$(pwdir "$1")/ephemeral" ] && [ ! -L "$(pwdir "$1")/ephemeral" ]; }
-cmd_stop() { [ $# = 1 ] || usage; need_computer "$1"; owned "$1"
+cmd_stop() { [ $# = 1 ] || usage; need_name "$1"
+  if on_fly "$1"; then fly_load; fly_stop "$1"; return; fi
+  need_computer "$1"; owned "$1"
   if ephemeral "$1"; then remove_all "$1"; say "$1 was ephemeral: it is removed, with its home"; return 0; fi
   drv_stop "$1" || die 1 "docker could not stop $(ctr "$1")"; say "$1 is stopped; its home is kept (ade-computer up $1 starts it again)"; }
 
@@ -301,7 +341,9 @@ ask() { local a; printf '%s ' "$1" > /dev/tty; IFS= read -r a < /dev/tty || retu
 has_tty() { { : < /dev/tty; } 2> /dev/null; }
 
 cmd_rm() { local name="${1:-}" keep=0 yes=0 what
-  need_name "$name"; shift
+  need_name "$name"
+  if on_fly "$name"; then fly_load; fly_rm "$@"; return; fi
+  shift
   while [ $# -gt 0 ]; do case "$1" in --keep-home) keep=1 ;; --yes) yes=1 ;; *) die 2 "rm: unknown option '$1'" ;; esac; shift; done
   drv_ready
   [ -n "$(drv_state "$name")" ] || drv_home_exists "$name" || die 4 "there is no computer $name (ade-computer list)"
@@ -326,7 +368,9 @@ cmd_rm() { local name="${1:-}" keep=0 yes=0 what
 }
 
 cmd_save() { local name="${1:-}" tag="${2:-${1:-}}" bad
-  [ $# -ge 1 ] && [ $# -le 2 ] || usage; need_name "$name"; need_tag "$tag"; need_computer "$name"; owned "$name"
+  [ $# -ge 1 ] && [ $# -le 2 ] || usage; need_name "$name"; need_tag "$tag"
+  ! on_fly "$name" || die 2 "save: $name is on Fly.io; saved images are for computers on this machine only"
+  need_computer "$name"; owned "$name"
   # the password is only ever a file mounted from this machine: it must not be in the computer's own layer, its
   # environment, or anywhere a commit could take it from
   # (the password's folder is a tmpfs, so not even the file's empty mountpoint is in the computer's own layer)
