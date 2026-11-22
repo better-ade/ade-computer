@@ -41,6 +41,21 @@ login ever going into the image.
   empty folder. Computers made by PC2's launcher lack the tmpfs: `save` refuses them and says to `rm --keep-home` and
   `up` again (their home is kept).
 
+## Fix round (2026-11-22, the adversarial review)
+- AC2: the ephemeral mark is the file `~/.config/ade/computers/<name>/ephemeral`, beside the password, never a
+  container label (a label can come from an image; the mark on this machine cannot); an ephemeral computer runs with
+  `--restart no`; `rm <ephemeral> --keep-home` is refused, exit 2 (`up_ephemeral`).
+- `stop`, `rm`, `save` and `shell` act only on a computer this launcher made: the container's `ade-computer.name`
+  label is that name and its folder is on this machine; anything else is exit 4 and Docker is not told to act
+  (`owned_only`).
+- AC7: the test-terminal override (`ADE_COMPUTER_TEST_TTY`) is gone, as in PC2: `rm`'s and `rmi`'s question is answered
+  only at the terminal; the tests type at a real pseudo-terminal (`rmi_asks`).
+- `ADE_COMPUTER_SAVED_REPO` accepts only a name matching `^ade-computer-[a-z0-9-]*saved$`, so `rmi` and `save` can
+  never name an image of anyone else's (`saved_repo_names`).
+- AC5: `up --from` runs with `--pull never`: a saved image is never fetched from a registry (`up_from_saved`).
+- README, "Saved images": the launcher's password hand-off is never in a saved image; an image saved from a computer
+  an agent used is only as trusted as that agent (`saved_readme`).
+
 ## Out of scope
 Pushing saved images anywhere. Cloud computers (later: a second driver behind the same `drv_*` functions; see
 `.ade/context/computer.md`). `ade computer` in ade-cli.

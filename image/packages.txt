@@ -70,5 +70,6 @@ x11-utils
 novnc
 websockify
 tini
-# the health check asks noVNC over http
+# the health check asks noVNC over http; openssl makes x11vnc's password file
 curl
+openssl

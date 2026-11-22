@@ -2,17 +2,22 @@
 # install.sh --tools | --desktop | --all: the whole installation of an ADE computer, as root, on Ubuntu 24.04: the
 # Dockerfile runs it (both parts), and so can a plain Ubuntu 24.04 machine (sudo bash image/install.sh --tools; another
 # driver's machine that has its own desktop runs --tools only). It reads packages.txt and versions.env beside it, asks
-# nothing, and is safe to run again (a pinned download already installed at its version is not fetched twice).
-#   --tools    everything but the desktop: the [tools] packages of packages.txt (Ubuntu's versions, no recommended
-#              packages); each pinned tool of versions.env from its publisher over https, checked against its sha256
-#              before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium); the desktop apps
-#              (VS Code, DBeaver, the ADE terminal on amd64, PuTTY, DB Browser for SQLite, psql, mysql, sqlite3) with
-#              their menu entries; the user ade with sudo. Nothing in it assumes a container.
+# nothing, and is safe to run again: what is already installed at its pin (stamps in /var/lib/ade-computer) is not
+# fetched again, so a second run needs no network.
+#   --tools    everything but the desktop: the [tools] packages of packages.txt (Ubuntu's versions, named, no
+#              recommended packages); each pinned tool of versions.env from its publisher over https, checked against
+#              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium); the
+#              desktop apps (VS Code, DBeaver, the ADE terminal on amd64, PuTTY, DB Browser for SQLite, psql, mysql,
+#              sqlite3); the marker /etc/ade-computer (the version); the user ade. Nothing in it assumes a container.
 #   --desktop  the [desktop] packages (XFCE, Xvfb, x11vnc, noVNC, websockify, tini) and the computer's own scripts:
-#              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal.
-# The user ade: uid 1000 when it is free. Building the image (ADE_COMPUTER_IMAGE=1, set by the Dockerfile only), the
-# base image's own user ubuntu gives up uid 1000 to ade; on any other machine no user is ever removed, and ade takes
-# the next free uid when 1000 is taken. Nothing here holds or takes a secret.
+#              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal, and the
+#              "Start here" launcher.
+# Building the image (ADE_COMPUTER_IMAGE=1, set by the Dockerfile only) adds what only the image may do: the base
+# image's user ubuntu gives up uid 1000 to ade; the container marker /etc/ade-computer-image; the apps' menu entries
+# replaced by ours; the code and chromium wrappers on PATH; /etc/profile.d/ade-computer.sh; the apt lists removed. On
+# any other machine no user is removed, an existing ade account keeps its sudo rules, a Node already in /usr/local is
+# used rather than replaced, apt lists and other packages' files are left alone. A user ade the script creates gets
+# sudo without a password (README). Nothing here holds or takes a secret.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 say() { echo "install: $*"; }
@@ -20,6 +25,7 @@ die() { echo "install: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run it as root: sudo bash $0 ${1:---tools}"
 grep -q '^VERSION_ID="24.04"' /etc/os-release 2> /dev/null && grep -q '^ID=ubuntu' /etc/os-release || die "this installs on Ubuntu 24.04 only"
 export DEBIAN_FRONTEND=noninteractive
+IMAGE=0; [ "${ADE_COMPUTER_IMAGE:-}" = 1 ] && IMAGE=1
 # the architecture, from dpkg (so one Dockerfile serves both), and the name each publisher uses for it
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
@@ -37,19 +43,34 @@ have() { [ -f "$STAMPS/$1-$ARCH" ] && { say "$1 already installed"; return 0; };
 done_() { mkdir -p "$STAMPS" && : > "$STAMPS/$1-$ARCH"; }
 # apt_section <tools|desktop>: that section of packages.txt, one name per line
 apt_section() { awk -v s="[$1]" '/^# \[/ {on = ($2 == s); next} on && !/^#/ && NF {print $1}' "$here/packages.txt"; }
-apt_install() {
+# apt_install <section>: skipped (no network needed) when that exact list is stamped and every package is installed
+apt_install() { local key
+  # (PKGS: the section's names; the stamp holds only while every one of them is installed)
   PKGS=($(apt_section "$1"))
   [ "${#PKGS[@]}" -gt 0 ] || die "packages.txt has no [$1] section"
+  key="apt-$1-$(printf '%s\n' "${PKGS[@]}" | sha256sum | cut -c1-12)"
+  if [ -f "$STAMPS/$key-$ARCH" ] && [ "$(dpkg-query -W -f '${Status}\n' "${PKGS[@]}" 2> /dev/null | grep -c 'install ok installed')" != "${#PKGS[@]}" ]; then
+    rm -f "$STAMPS/$key-$ARCH"; fi
+  have "$key" && return 0
   apt-get update -q
   apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "${PKGS[@]}"
-  rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+  [ "$IMAGE" = 0 ] || rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+  done_ "$key"
 }
+# apt_local <file.deb>: a fetched package through apt, which refuses before unpacking when a dependency is missing.
+# Its dependencies come from packages.txt, never from here: a simulated install that would add any other package is
+# refused first (apt's --no-download cannot be used with a local file).
+apt_local() { local pkg extra
+  pkg="$(dpkg-deb -f "$1" Package)"
+  extra="$(apt-get install -s -q --no-install-recommends "$1" 2> /dev/null | awk '/^Inst / {print $2}' | grep -vx "$pkg" || true)"
+  [ -z "$extra" ] || die "$pkg needs packages that are not in packages.txt: $(echo $extra)"
+  apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$1"; }
 # entry <id> <name> <exec> <icon> <categories>: the menu entry /usr/share/applications/ade-computer-<id>.desktop (the
 # start script also puts a copy on the Desktop)
 entry() { local f="/usr/share/applications/ade-computer-$1.desktop"
   printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$2" "Exec=$3" "Icon=$4" 'Terminal=false' "Categories=$5" > "$f"
   if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$f"; fi; }
-# hide <file>: a package's own menu entry, hidden where ours replaces it
+# hide <file>: a package's own menu entry, hidden where ours replaces it (image only)
 hide() { [ ! -f "$1" ] || desktop-file-edit --set-key=NoDisplay --set-value=true "$1"; }
 
 install_tools() {
@@ -58,10 +79,13 @@ install_tools() {
   local t; t="$(mktemp -d)"
   apt_install tools
   # bat is batcat on Ubuntu; ade looks for both, people type bat
-  ln -sf /usr/bin/batcat /usr/local/bin/bat
+  [ -e /usr/local/bin/bat ] || ln -s /usr/bin/batcat /usr/local/bin/bat
   sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen && locale-gen > /dev/null
-  # Node (into /usr/local: node, npm, npx)
-  if ! have "node-$NODE_VERSION"; then
+  # Node (into /usr/local: node, npm, npx); on a plain machine a Node already in /usr/local that is not ours is used
+  if [ "$IMAGE" = 0 ] && [ -x /usr/local/bin/node ] && [ ! -f "$STAMPS/node-$NODE_VERSION-$ARCH" ]; then
+    say "a Node is already in /usr/local ($(/usr/local/bin/node --version 2> /dev/null || echo unknown)); it is used, not replaced by $NODE_VERSION"
+    [ -x /usr/local/bin/npm ] || die "/usr/local/bin/node has no npm beside it; the Playwright MCP needs npm"
+  elif ! have "node-$NODE_VERSION"; then
     fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" "$t/node.tar.xz" "$(sha NODE)"
     tar -xJf "$t/node.tar.xz" -C /usr/local --strip-components=1 --no-same-owner --exclude='*.md' --exclude=LICENSE
     done_ "node-$NODE_VERSION"; fi
@@ -73,59 +97,81 @@ install_tools() {
     fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" "$t/gitleaks.tar.gz" "$(sha GITLEAKS)"
     tar -xzf "$t/gitleaks.tar.gz" -C "$t" gitleaks && install -m 755 "$t/gitleaks" /usr/local/bin/gitleaks
     done_ "gitleaks-$GITLEAKS_VERSION"; fi
-  # Claude Code: the native build at the pin, kept in /opt (a home may be a volume) and never updated in place
-  # (DISABLE_AUTOUPDATER); the owner signs in inside the computer, so no login is here
+  # Claude Code: the native build at the pin, kept in /opt (a home may be a volume); in the image neither its own
+  # updater nor ade's daily `claude update` moves it (DISABLE_AUTOUPDATER, ADE_NO_CLAUDE_UPDATE); no login is here
   if ! have "claude-$CLAUDE_VERSION"; then
     fetch "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-${CLAUDE_ARCH}/claude" "$t/claude" "$(sha CLAUDE)"
     install -d /opt/claude && install -m 755 "$t/claude" "/opt/claude/claude-${CLAUDE_VERSION}"
     ln -sf "/opt/claude/claude-${CLAUDE_VERSION}" /usr/local/bin/claude
     done_ "claude-$CLAUDE_VERSION"; fi
-  # ade: ade-cli's own install.sh, run from a folder holding the pinned commit's ade, install.sh and VERSION
-  if ! have "ade-$ADE_CLI_COMMIT"; then
+  # ade: the release v<ADE_CLI_VERSION>: its ade must match both the pinned sha256 and the one its release.json (itself
+  # pinned) names; ade-cli's own install.sh at that tag then stamps the version in. The environment cannot move the pin.
+  if ! have "ade-$ADE_CLI_VERSION"; then
+    unset ADE_CLI_REF ADE_CLI_BASE ADE_RELEASES_BASE
     mkdir -p "$t/ade-cli"
-    fetch "https://raw.githubusercontent.com/better-ade/ade-cli/${ADE_CLI_COMMIT}/ade" "$t/ade-cli/ade" "$ADE_CLI_SHA256"
-    fetch "https://raw.githubusercontent.com/better-ade/ade-cli/${ADE_CLI_COMMIT}/install.sh" "$t/ade-cli/install.sh" "$ADE_CLI_INSTALL_SHA256"
+    fetch "https://github.com/better-ade/ade-cli/releases/download/v${ADE_CLI_VERSION}/release.json" "$t/release.json" "$ADE_CLI_RELEASE_SHA256"
+    fetch "https://github.com/better-ade/ade-cli/releases/download/v${ADE_CLI_VERSION}/ade" "$t/ade-cli/ade" "$ADE_CLI_SHA256"
+    fetch "https://raw.githubusercontent.com/better-ade/ade-cli/v${ADE_CLI_VERSION}/install.sh" "$t/ade-cli/install.sh" "$ADE_CLI_INSTALL_SHA256"
+    python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+ok = d.get("component") == "ade-cli" and d.get("version") == sys.argv[2] and any(
+    f.get("name") == "ade" and f.get("sha256") == sys.argv[3] for f in d.get("files", []))
+sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256" || die "ade-cli's release.json for v$ADE_CLI_VERSION does not name the pinned ade"
     printf '%s\n' "$ADE_CLI_VERSION" > "$t/ade-cli/VERSION"
     bash "$t/ade-cli/install.sh" /usr/local < /dev/null
-    done_ "ade-$ADE_CLI_COMMIT"; fi
-  # the Playwright MCP, and Chromium through its own Playwright, for every user (PLAYWRIGHT_BROWSERS_PATH)
+    done_ "ade-$ADE_CLI_VERSION"; fi
+  # the Playwright MCP, and Chromium through its own Playwright, for every user (PLAYWRIGHT_BROWSERS_PATH). Its
+  # Chromium download has no published sha256 (README).
   export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
   if ! have "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; then
     npm install -g --no-fund --no-audit "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}"
     playwright-mcp install-browser chromium
     chmod -R a+rX /opt/ms-playwright
-    npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache
+    npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; fi
-  install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
   install -m 755 "$here/apps.sh" /usr/local/bin/ade-computer-apps
   install_apps "$t"
   rm -rf "$t"
-  # every login shell: the pins stay pinned, the browser is found
-  printf '%s\n' '# ade-computer (image/install.sh): pinned tools stay at their pins; Playwright finds its Chromium' \
-    'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1' > /etc/profile.d/ade-computer.sh
+  # the marker an ADE computer has, in the image and on a plain machine: one line, the version
+  printf '%s\n' "$ADE_COMPUTER_VERSION" > /etc/ade-computer
+  if [ "$IMAGE" = 1 ]; then
+    # the container-only marker (the desktop listens beyond loopback only where it exists), the sandbox-aware wrappers
+    # on PATH, and every login shell's settings: the pins stay pinned, the browser is found
+    echo "$ADE_COMPUTER_VERSION" > /etc/ade-computer-image
+    install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
+    install -m 755 "$here/code.sh" /usr/local/bin/code
+    printf '%s\n' '# ade-computer (image/install.sh): pinned tools stay at their pins; Playwright finds its Chromium' \
+      'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' > /etc/profile.d/ade-computer.sh
+  fi
   install_user
 }
 
-install_apps() { local t="$1"
-  # VS Code: its package would add Microsoft's apt repository; that is refused, so packages.txt stays the one apt list
+install_apps() { local t="$1" before f
+  # VS Code: its package would add Microsoft's apt repository; that is refused, so packages.txt stays the one apt list;
+  # should it add one anyway, only the files it added are removed
   echo 'code code/add-microsoft-repo boolean false' | debconf-set-selections
   if ! have "vscode-$VSCODE_VERSION"; then
     fetch "https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-deb-${NODE_ARCH}/stable" "$t/code.deb" "$(sha VSCODE)"
-    dpkg -i --force-confdef --force-confold "$t/code.deb"; done_ "vscode-$VSCODE_VERSION"; fi
-  rm -f /etc/apt/sources.list.d/vscode.* /etc/apt/trusted.gpg.d/microsoft.gpg /usr/share/keyrings/microsoft.gpg
+    before="$(ls /etc/apt/sources.list.d/vscode.* /etc/apt/trusted.gpg.d/microsoft.gpg /usr/share/keyrings/microsoft.gpg 2> /dev/null || true)"
+    apt_local "$t/code.deb"
+    for f in /etc/apt/sources.list.d/vscode.* /etc/apt/trusted.gpg.d/microsoft.gpg /usr/share/keyrings/microsoft.gpg; do
+      [ -e "$f" ] || continue
+      printf '%s\n' "$before" | grep -qxF "$f" || rm -f "$f"
+    done
+    done_ "vscode-$VSCODE_VERSION"; fi
   if ! have "dbeaver-$DBEAVER_VERSION"; then
     fetch "https://github.com/dbeaver/dbeaver/releases/download/${DBEAVER_VERSION}/dbeaver-ce-${DBEAVER_VERSION}-linux-${DBEAVER_ARCH}.deb" "$t/dbeaver.deb" "$(sha DBEAVER)"
-    dpkg -i --force-confdef --force-confold "$t/dbeaver.deb"; done_ "dbeaver-$DBEAVER_VERSION"; fi
-  [ -e /usr/bin/dbeaver ] || ln -sf /usr/share/dbeaver-ce/dbeaver /usr/local/bin/dbeaver
+    apt_local "$t/dbeaver.deb"; done_ "dbeaver-$DBEAVER_VERSION"; fi
+  [ -e /usr/bin/dbeaver ] || [ -e /usr/local/bin/dbeaver ] || ln -s /usr/share/dbeaver-ce/dbeaver /usr/local/bin/dbeaver
   # the ADE terminal: amd64 only (its release has no Linux arm64 build); ade-computer-apps says so on arm64
   if [ "$ARCH" = amd64 ] && ! have "ade-terminal-$ADE_TERMINAL_VERSION"; then
     fetch "https://github.com/better-ade/ade-terminal/releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_amd64.deb" "$t/ade-terminal.deb" "$ADE_TERMINAL_SHA256"
-    dpkg -i --force-confdef --force-confold "$t/ade-terminal.deb"; done_ "ade-terminal-$ADE_TERMINAL_VERSION"; fi
+    apt_local "$t/ade-terminal.deb"; done_ "ade-terminal-$ADE_TERMINAL_VERSION"; fi
   [ "$ARCH" = amd64 ] || say "the ADE terminal is not installed: better-ade/ade-terminal has no Linux $ARCH build"
-  # (dpkg -i, not apt: their dependencies are in packages.txt already, and a missing one fails here)
-  # VS Code without Electron's own sandbox (Docker's default seccomp refuses its namespaces on a Linux kernel; the
-  # computer is the wall, as for Chromium) and without a keyring (there is none: basic password store)
-  entry code "Visual Studio Code" "/usr/share/code/code --no-sandbox --password-store=basic %F" vscode "Development;IDE;"
+  [ "$IMAGE" = 1 ] || return 0
+  # the image's own menu entries (and desktop launchers), in place of the packages' own; VS Code goes through the code
+  # wrapper (its sandbox only where a user namespace can be made) and uses no keyring (there is none)
+  entry code "Visual Studio Code" "/usr/local/bin/code --password-store=basic %F" vscode "Development;IDE;"
   entry putty "PuTTY" "putty" putty "Network;RemoteAccess;"
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
   entry sqlitebrowser "DB Browser for SQLite" "sqlitebrowser %f" sqlitebrowser "Development;Database;"
@@ -136,15 +182,20 @@ install_apps() { local t="$1"
   update-desktop-database /usr/share/applications 2> /dev/null || true
 }
 
-install_user() { local u1000
+install_user() { local u1000 made=0
   if ! id ade > /dev/null 2>&1; then
     u1000="$(getent passwd 1000 | cut -d: -f1)"
-    if [ "${ADE_COMPUTER_IMAGE:-}" = 1 ] && [ "$u1000" = ubuntu ]; then userdel -r ubuntu > /dev/null 2>&1 || userdel ubuntu; u1000=""; fi
+    if [ "$IMAGE" = 1 ] && [ "$u1000" = ubuntu ]; then userdel -r ubuntu > /dev/null 2>&1 || userdel ubuntu; u1000=""; fi
     if [ -z "$u1000" ]; then useradd -m -u 1000 -U -s /bin/bash ade
     else useradd -m -U -s /bin/bash ade; say "uid 1000 is $u1000's, so ade is uid $(id -u ade)"; fi
+    made=1
   fi
-  # sudo without a password: the computer (container or machine) is the wall
-  echo 'ade ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ade && chmod 440 /etc/sudoers.d/ade
+  # sudo without a password for an ade this script made (and in the image): the computer is the wall. An ade account
+  # that was already there keeps its own sudo rules.
+  if [ "$made" = 1 ] || [ "$IMAGE" = 1 ]; then
+    echo 'ade ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ade && chmod 440 /etc/sudoers.d/ade
+    say "the user ade has sudo without a password"
+  else say "the user ade was already there; its sudo rules are left as they are"; fi
   install -d -o ade -g ade -m 755 /home/ade/Project /home/ade/Desktop /home/ade/.config
 }
 
@@ -158,10 +209,14 @@ install_desktop() {
   install -m 755 "$here/start.sh" /usr/local/bin/ade-computer-start
   install -m 755 "$here/health.sh" /usr/local/bin/ade-computer-health
   install -m 755 "$here/terminal.sh" /usr/local/bin/ade-computer-terminal
+  install -m 755 "$here/start-here.sh" /usr/local/bin/ade-computer-start-here
+  install -d /usr/local/share/ade-computer && install -m 644 "$here/novnc-proxy.py" /usr/local/share/ade-computer/novnc-proxy.py
   entry xfce4-terminal "Terminal" "xfce4-terminal --working-directory=/home/ade" utilities-terminal "System;TerminalEmulator;"
-  # the first terminal: opened by the desktop session each time it starts
+  entry start-here "Start here" "xfce4-terminal --title=Start-here --working-directory=/home/ade --geometry=110x32+70+60 --command=/usr/local/bin/ade-computer-start-here" utilities-terminal "System;"
+  # the first terminal: opened by the desktop session each time it starts, not maximised and away from the left edge
+  # (the remote-desktop page's side handle sits there)
   printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=ADE' 'Comment=A terminal running ade' \
-    'Exec=xfce4-terminal --title=ADE --working-directory=/home/ade --command=/usr/local/bin/ade-computer-terminal' \
+    'Exec=xfce4-terminal --title=ADE --working-directory=/home/ade --geometry=110x32+70+40 --command=/usr/local/bin/ade-computer-terminal' \
     'Terminal=false' 'X-XFCE-Autostart-Override=true' > /etc/xdg/autostart/ade-computer-terminal.desktop
   # no screensaver or lock screen (the VNC password is the lock), no power manager
   rm -f /etc/xdg/autostart/xfce4-screensaver.desktop /etc/xdg/autostart/xscreensaver.desktop \

@@ -4,14 +4,17 @@
 # end (ADE_COMPUTER_TEST_KEEP_IMAGE=1 keeps the image tag, to iterate). Ports are published on 127.0.0.1 only.
 set -u
 cd "$(dirname "$0")/.." || exit 1
-if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then echo "skip (ADE_COMPUTER_IMAGE_TESTS=1 runs the image tests)"; echo ok; exit 0; fi
+TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret"
+if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
+  for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
 IMG="${ADE_COMPUTER_TEST_IMAGE:-ade-computer-test-image:pc1}"
-S="$$"; CTRS=""; VOLS=""; FAILS=0
+S="$$"; CTRS=""; VOLS=""; IMGS=""; FAILS=0
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ade-computer-test-XXXXXX")" || exit 1
 cleanup() { local c v
   for c in $CTRS; do docker rm -f -v "$c" > /dev/null 2>&1; done
   for v in $VOLS; do docker volume rm -f "$v" > /dev/null 2>&1; done
+  for c in $IMGS; do docker image rm "$c" > /dev/null 2>&1; done
   [ "${ADE_COMPUTER_TEST_KEEP_IMAGE:-}" = 1 ] || docker image rm "$IMG" > /dev/null 2>&1
   rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -38,6 +41,18 @@ stopped_within() { local i=0; while [ "$i" -lt "$2" ]; do
     [ "$(docker inspect -f '{{.State.Running}}' "$1" 2> /dev/null)" = false ] && return 0; sleep 1; i=$((i + 1)); done
   return 1; }
 port_of() { docker port "$1" 6080/tcp | head -1; }
+# no_part_logs <container>: its /tmp/ade-computer holds no part's log (nothing of the desktop started)
+no_part_logs() { ! docker cp "$1:/tmp/ade-computer" - 2> /dev/null | tar -tf - 2> /dev/null | grep -q '\.log$'; }
+# refused_pw <label> <password> <message>: a computer with that password exits 2 with the message, and nothing started
+refused_pw() { local c="ade-computer-test-pw$1-$S"; CTRS="$CTRS $c"
+  docker run -d --name "$c" -e "ADE_COMPUTER_PASSWORD=$2" "$IMG" > /dev/null
+  stopped_within "$c" 20 && [ "$(docker inspect -f '{{.State.ExitCode}}' "$c")" = 2 ] && docker logs "$c" 2>&1 | grep -q -- "$3" &&
+    no_part_logs "$c" || fail "the password '$2' is not refused before anything starts: $(docker logs "$c" 2>&1 | tail -2)"; }
+# ws_code <container> <origin>: the HTTP status of a WebSocket upgrade to its noVNC with that Origin ("" for none)
+# (the WebSocket key is 16 random bytes, base64, as RFC 6455 asks)
+ws_code() { local k; k="$(head -c 16 /dev/urandom | base64)"
+  docker exec "$1" curl -s -o /dev/null -w '%{http_code}' -m 3 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $k" ${2:+-H "Origin: $2"} http://127.0.0.1:6080/websockify; }
 rfb() { docker exec -i "$1" python3 - 127.0.0.1 5900 "$2" < tests/rfb_auth.py 2>&1; }
 count() { docker exec "$1" sh -c "$2" 2> /dev/null | tr -d ' '; }
 terminals() { count "$1" 'pgrep -c -x xfce4-terminal'; }
@@ -55,7 +70,8 @@ TOOL_CHECKS='echo "user $(id -un) $(id -u)"
   ade help > /dev/null 2>&1 && echo "ade runs"
   echo "claude $(claude --version 2>&1 | head -1)"; echo "node $(node --version)"; echo "bun $(bun --version)"
   echo "gitleaks $(gitleaks version)"; git --version; tmux -V; gh --version | head -1
-  chromium --headless --disable-gpu --dump-dom "data:text/html,<p>ade-headless-ok</p>" 2> /dev/null | grep -o ade-headless-ok'
+  chromium --headless --disable-gpu --dump-dom "data:text/html,<p>ade-headless-ok</p>" 2> /dev/null | grep -o ade-headless-ok
+  echo "marker $(cat /etc/ade-computer 2> /dev/null)"; grep -o "^ADE_VERSION=\"[^\"]*\"" "$(command -v ade)"'
 # tools_ok <output of TOOL_CHECKS> <uid or "any">
 tools_ok() { local out="$1" t
   if [ "$2" = any ]; then printf '%s\n' "$out" | grep -q '^user ade ' || fail "the shell does not run as ade"
@@ -66,31 +82,55 @@ tools_ok() { local out="$1" t
   printf '%s\n' "$out" | grep -q "^node v$(pin NODE_VERSION)\$" || fail "node is not $(pin NODE_VERSION)"
   printf '%s\n' "$out" | grep -q "^bun $(pin BUN_VERSION)\$" || fail "bun is not $(pin BUN_VERSION)"
   printf '%s\n' "$out" | grep -q "^gitleaks $(pin GITLEAKS_VERSION)" || fail "gitleaks is not $(pin GITLEAKS_VERSION)"
-  printf '%s\n' "$out" | grep -q '^ade-headless-ok$' || fail "Chromium does not start headless"; }
+  printf '%s\n' "$out" | grep -q '^ade-headless-ok$' || fail "Chromium does not start headless"
+  printf '%s\n' "$out" | grep -qx "marker $(tr -d ' \n' < VERSION)" || fail "/etc/ade-computer does not say $(tr -d ' \n' < VERSION): $(printf '%s\n' "$out" | grep '^marker')"
+  printf '%s\n' "$out" | grep -qx "ADE_VERSION=\"$(pin ADE_CLI_VERSION)\"" || fail "ade is not the release $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep ADE_VERSION)"; }
 
 image_tools() { T=image_tools; local out f0="$FAILS"
   CTRS="$CTRS ade-computer-test-tools-$S"
-  out="$(docker run --rm --name "ade-computer-test-tools-$S" --entrypoint /bin/bash "$IMG" -lc "$TOOL_CHECKS" 2>&1)"
+  out="$(docker run --rm --name "ade-computer-test-tools-$S" --entrypoint /bin/bash "$IMG" -lc "$TOOL_CHECKS
+    echo \"env \${ADE_NO_CLAUDE_UPDATE:-} \${DISABLE_AUTOUPDATER:-}\"; test -e /tmp/node-compile-cache && echo leftover-cache
+    test -f /etc/ade-computer-image && echo container-marker" 2>&1)"
   tools_ok "$out" 1000
+  # ade's daily `claude update` and Claude Code's own updater are both off, so the pin holds; nothing of the build stays
+  printf '%s\n' "$out" | grep -qx 'env 1 1' || fail "ADE_NO_CLAUDE_UPDATE and DISABLE_AUTOUPDATER are not both 1 in ade's shell"
+  docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMG" | grep -qx 'ADE_NO_CLAUDE_UPDATE=1' || fail "the image's environment lacks ADE_NO_CLAUDE_UPDATE=1"
+  printf '%s\n' "$out" | grep -q '^leftover-cache$' && fail "the build left /tmp/node-compile-cache"
+  printf '%s\n' "$out" | grep -q '^container-marker$' || fail "the image has no /etc/ade-computer-image"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# install.sh --tools on a plain ubuntu:24.04 (no Dockerfile, no desktop), twice, then the same tool checks as ade
-install_script_alone() { T=install_script_alone; local f0="$FAILS" out base
-  base="ubuntu:24.04@$(pin UBUNTU_DIGEST)"; CTRS="$CTRS ade-computer-test-alone-$S"
-  out="$(tar -C image -cf - . | docker run -i --rm --name "ade-computer-test-alone-$S" "$base" bash -c '
+# install.sh --tools on a plain ubuntu:24.04 (no Dockerfile, no desktop) that already has a user ade (no sudo rules) and
+# a vscode apt source of its own; then a second run with no network at all; then the same tool checks as ade. On a plain
+# machine nothing image-only happens (README "Without Docker").
+install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="ade-computer-test-alone-$S" i="ade-computer-test-alone-img:$S"
+  base="ubuntu:24.04@$(pin UBUNTU_DIGEST)"; CTRS="$CTRS $c ade-computer-test-alone2-$S"; IMGS="$IMGS $i"
+  tar -C image -cf - . | docker run -i --name "$c" "$base" bash -c '
     mkdir -p /src && tar -xf - -C /src || exit 1
-    bash /src/install.sh --tools > /tmp/1.log 2>&1 || { echo "first run failed"; tail -20 /tmp/1.log; exit 1; }
+    useradd -m -s /bin/bash ade && echo "# the machine'"'"'s own, kept" > /etc/apt/sources.list.d/vscode.list
+    bash /src/install.sh --tools > /tmp/1.log 2>&1 || { echo "first run failed"; tail -20 /tmp/1.log; exit 1; }' > "$TMP/alone1" 2>&1 ||
+    { fail "$(tail -12 "$TMP/alone1")"; return; }
+  docker commit "$c" "$i" > /dev/null || { fail "cannot keep the first run's machine"; return; }
+  out="$(docker run --rm --network none --name "ade-computer-test-alone2-$S" "$i" bash -c '
     bash /src/install.sh --tools > /tmp/2.log 2>&1 || { echo "second run failed"; tail -20 /tmp/2.log; exit 1; }
     echo "again: $(grep -c "already installed" /tmp/2.log)"
-    grep "uid 1000 is" /tmp/1.log
     for t in Xvfb x11vnc websockify xfce4-session ade-computer-start; do command -v "$t" > /dev/null && echo "desktop $t"; done
     id ubuntu > /dev/null 2>&1 && echo "ubuntu kept"
-    runuser -u ade -- bash -lc "$1"' _ "$TOOL_CHECKS" 2>&1)"
+    test -e /etc/sudoers.d/ade && echo "sudo given to the existing ade"
+    test -e /etc/apt/sources.list.d/vscode.list || echo "the vscode source was removed"
+    for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image; do test -e "$f" && echo "image-only $f"; done
+    ls /usr/share/applications/ade-computer-* > /dev/null 2>&1 && echo "image-only menu entries"
+    for f in code com.microsoft.VSCode dbeaver-ce putty sqlitebrowser; do
+      grep -q "^NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "menu entries hidden ($f)"; done
+    ls /var/lib/apt/lists | grep -q _Packages || echo "apt lists removed"
+    chromium() { for c in /opt/ms-playwright/chromium-*/chrome-linux*/chrome; do "$c" --no-sandbox "$@"; return; done; }
+    runuser -u ade -- bash -lc "$(declare -f chromium); $1"' _ "$TOOL_CHECKS" 2>&1)"
   printf '%s\n' "$out" | grep -q 'run failed' && { fail "$(printf '%s\n' "$out" | tail -12)"; return; }
   tools_ok "$out" any
-  printf '%s\n' "$out" | grep -Eq '^again: [7-9]$' || fail "a second run fetches the pinned tools again: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -Eq '^again: (9|1[0-2])$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
   printf '%s\n' "$out" | grep -q '^ubuntu kept$' || fail "install.sh removed the machine's user ubuntu"
   printf '%s\n' "$out" | grep -q '^desktop ' && fail "--tools installed the desktop: $(printf '%s\n' "$out" | grep '^desktop ' | tr '\n' ' ')"
+  printf '%s\n' "$out" | grep -Eq '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' &&
+    fail "a plain machine was changed beyond the job: $(printf '%s\n' "$out" | grep -E '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' | tr '\n' ';')"
   [ "$FAILS" = "$f0" ] && pass; }
 
 image_desktop_needs_password() { T=image_desktop_needs_password; local f0="$FAILS" p out ip pid
@@ -102,6 +142,18 @@ image_desktop_needs_password() { T=image_desktop_needs_password; local f0="$FAIL
   docker logs "ade-computer-test-nopw-$S" 2>&1 | grep -q 'no desktop password: give the container ADE_COMPUTER_PASSWORD_FILE' ||
     fail "without a password there is no clear message: $(docker logs "ade-computer-test-nopw-$S" 2>&1 | tail -2)"
   docker logs "ade-computer-test-nopw-$S" 2>&1 | grep -q 'Xvfb\|websockify\|x11vnc' && fail "without a password something of the desktop started"
+  # every part of the desktop logs to /tmp/ade-computer/<part>.log: after a refusal there is none
+  no_part_logs "ade-computer-test-nopw-$S" || fail "without a password a part of the desktop started: $(docker cp "ade-computer-test-nopw-$S:/tmp/ade-computer" - 2> /dev/null | tar -tf - | tr '\n' ' ')"
+  # passwords x11vnc's password files would read differently, or that hold control characters: refused, nothing starts
+  refused_pw comm 'ab__COMM__cdefghijkl' 'must not contain __'
+  refused_pw skip 'abcd__SKIP__efghij' 'must not contain __'
+  refused_pw hash '#abcdefghijkl' 'must not start with #'
+  refused_pw tab "$(printf 'abcdefgh\tijkl')" 'must not hold a control character'
+  printf 'first-line-ok\nsecond-line\n' > "$TMP/twolines"; chmod 644 "$TMP/twolines"; CTRS="$CTRS ade-computer-test-twopw-$S"
+  docker run -d --name "ade-computer-test-twopw-$S" -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password \
+    -v "$TMP/twolines:/run/ade-computer/password:ro" "$IMG" > /dev/null
+  stopped_within "ade-computer-test-twopw-$S" 20 && docker logs "ade-computer-test-twopw-$S" 2>&1 | grep -q 'must hold one line' &&
+    no_part_logs "ade-computer-test-twopw-$S" || fail "a password file of two lines is not refused"
   # a file that is missing or empty, and a password too short: refused the same way
   CTRS="$CTRS ade-computer-test-badpw-$S ade-computer-test-shortpw-$S"; : > "$TMP/empty"; chmod 644 "$TMP/empty"
   docker run -d --name "ade-computer-test-badpw-$S" -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password \
@@ -128,6 +180,23 @@ image_desktop_needs_password() { T=image_desktop_needs_password; local f0="$FAIL
   docker exec -i "ade-computer-test-desk-$S" python3 - "$ip" 5900 "$PW" < tests/rfb_auth.py > /dev/null 2>&1 &&
     fail "VNC answers on the container's network address"
   docker inspect "ade-computer-test-desk-$S" | grep -q -- "$PW" && fail "docker inspect shows the password"
+  # a WebSocket only from the desktop's own origin (a page elsewhere cannot try passwords); no folder listings
+  [ "$(ws_code "ade-computer-test-desk-$S" http://127.0.0.1:6080)" = 101 ] || fail "noVNC refuses its own origin"
+  [ "$(ws_code "ade-computer-test-desk-$S" http://attacker.example)" = 403 ] || fail "noVNC accepts a WebSocket from another origin"
+  [ "$(ws_code "ade-computer-test-desk-$S" "")" = 403 ] || fail "noVNC accepts a WebSocket without an origin"
+  [ "$(docker exec "ade-computer-test-desk-$S" curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:6080/app/)" = 404 ] ||
+    fail "noVNC lists a folder"
+  # outside the image's container (no /etc/ade-computer-image), noVNC listens on loopback only
+  CTRS="$CTRS ade-computer-test-plain-$S"; VOLS="$VOLS ade-computer-test-plainhome-$S"
+  docker run -d --name "ade-computer-test-plain-$S" -v "ade-computer-test-plainhome-$S:/home/ade" -e "ADE_COMPUTER_PASSWORD=$PW" \
+    --entrypoint /bin/bash "$IMG" -c 'sudo rm -f /etc/ade-computer-image && exec /usr/bin/tini -- /usr/local/bin/ade-computer-start' > /dev/null
+  if health_is "ade-computer-test-plain-$S" healthy 120; then
+    ip="$(docker exec "ade-computer-test-plain-$S" hostname -I | awk '{print $1}')"
+    docker exec "ade-computer-test-plain-$S" curl -fsS -m 3 -o /dev/null "http://$ip:6080/vnc.html" 2> /dev/null && fail "outside the container noVNC answers beyond loopback"
+    docker exec "ade-computer-test-plain-$S" curl -fsS -m 3 -o /dev/null http://127.0.0.1:6080/vnc.html || fail "outside the container noVNC does not answer on loopback"
+    docker logs "ade-computer-test-plain-$S" 2>&1 | grep -q 'noVNC on 127.0.0.1:6080' || fail "the start script does not say it listens on loopback"
+  else fail "the desktop without the container marker is not healthy: $(docker logs "ade-computer-test-plain-$S" 2>&1 | tail -3)"; fi
+  docker rm -f -v "ade-computer-test-plain-$S" > /dev/null 2>&1
   # with ADE_COMPUTER_PASSWORD: the same, and the desktop's programs do not inherit the variable
   run_desk "ade-computer-test-envpw-$S" "ade-computer-test-envhome-$S" -e "ADE_COMPUTER_PASSWORD=$PW" || { fail "the env desktop did not start"; return; }
   if health_is "ade-computer-test-envpw-$S" healthy 120; then
@@ -143,22 +212,37 @@ image_health() { T=image_health; local f0="$FAILS" d="ade-computer-test-desk-$S"
   docker image inspect -f '{{json .Config.Healthcheck.Test}}' "$IMG" | grep -q ade-computer-health || fail "the image has no health check"
   [ "$FIRST_STATUS" != healthy ] || fail "the container was healthy before the desktop was up"
   # the health check fails while the desktop (VNC) or noVNC does not answer, and the container turns unhealthy
-  for what in x11vnc websockify; do
-    docker exec "$d" pkill -STOP -x "$what" || { fail "no $what to stop"; continue; }
+  for what in "-x x11vnc" "-f novnc-proxy.py"; do
+    # shellcheck disable=SC2086
+    docker exec "$d" pkill -STOP $what || { fail "no $what to stop"; continue; }
     docker exec "$d" ade-computer-health > /dev/null 2>&1 && fail "healthy while $what does not answer"
     health_is "$d" unhealthy 30 || fail "the container does not turn unhealthy while $what does not answer"
-    docker exec "$d" pkill -CONT -x "$what"
+    # shellcheck disable=SC2086
+    docker exec "$d" pkill -CONT $what
     health_is "$d" healthy 30 || fail "the container does not turn healthy again after $what answers"
   done
   docker exec "$d" ade-computer-health > /dev/null 2>&1 || fail "the health check fails on a running desktop"
+  # a desktop without its panel and its desktop process is not healthy; a restart brings it back
+  docker exec "$d" sh -c 'pkill -x xfdesktop; pkill -x xfce4-panel; sleep 0.5; ade-computer-health' > /dev/null 2>&1 &&
+    fail "healthy without the XFCE panel and desktop"
+  docker restart -t 10 "$d" > /dev/null; health_is "$d" healthy 120 || fail "not healthy again after a restart"
   [ "$FAILS" = "$f0" ] && pass; }
 
-image_start_twice() { T=image_start_twice; local f0="$FAILS" d="ade-computer-test-desk-$S" out
+image_start_twice() { T=image_start_twice; local f0="$FAILS" d="ade-computer-test-desk-$S" out x w
   # the first start opened one terminal running ade
   [ "$(terminals "$d")" = 1 ] || fail "not one terminal on the desktop: $(terminals "$d")"
   [ "$(count "$d" 'pgrep -c -f "^/bin/bash /usr/local/bin/ade-computer-terminal"')" = 1 ] || fail "the terminal does not run ade-computer-terminal"
   docker exec "$d" sh -c 'test -s /tmp/ade-computer/terminal.log && grep -q "^ade " /tmp/ade-computer/terminal.log' ||
     fail "the terminal did not run ade"
+  # the welcome: three lines, naming ade setup (not ade hub new, which needs a GitHub sign-in first)
+  out="$(docker exec "$d" head -3 /tmp/ade-computer/terminal.log)"
+  printf '%s\n' "$out" | grep -q '^`ade setup` walks you through signing in to Claude and GitHub and making your hub\.$' &&
+    printf '%s\n' "$out" | grep -q "^Your sign-ins stay in this computer's home\.$" || fail "the welcome is not the three lines: $out"
+  docker exec "$d" grep -q 'ade hub new' /usr/local/bin/ade-computer-terminal && fail "the welcome still names ade hub new"
+  # not maximised, and away from the left edge, where the remote-desktop page's side handle sits
+  out="$(docker exec "$d" sh -c 'DISPLAY=:1 xwininfo -root -tree' | grep '"ADE": ("xfce4-terminal"' | head -1)"
+  x="$(printf '%s' "$out" | awk '{print $NF}' | cut -d+ -f2)"; w="$(printf '%s' "$out" | grep -o '[0-9]*x[0-9]*+' | head -1 | cut -dx -f1)"
+  [ -n "$x" ] && [ "$x" -ge 40 ] && [ -n "$w" ] && [ "$w" -lt 1500 ] || fail "the first terminal is not clear of the left edge, unmaximised: $out"
   # the start script again, in the running computer: refused, harmless
   out="$(docker exec "$d" ade-computer-start 2>&1)"; [ $? = 0 ] || fail "a second start script exits non-zero: $out"
   printf '%s\n' "$out" | grep -q 'already running' || fail "a second start script does not say the desktop is already running"
@@ -192,12 +276,14 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
   [ "$FAILS" = "$f0" ] && pass; }
 
 # app_process <app>: what pgrep -f finds while that app runs (a function: bash 3.2 cannot parse a case in $(...))
-app_process() { case "$1" in code) echo /usr/share/code/code ;; dbeaver) echo dbeaver ;; *) echo "$1" ;; esac; }
+app_process() { case "$1" in code) echo /usr/share/code/code ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
 image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-test-desk2-$S" out arch app f
   arch="$(docker run --rm --entrypoint dpkg "$IMG" --print-architecture)"
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
     code --version 2>&1 | head -1 | sed "s/^/code /"
     sed -n "s/^Exec=/code-exec /p" /usr/share/applications/ade-computer-code.desktop
+    sed -n "s/^Exec=/start-here-exec /p" /usr/share/applications/ade-computer-start-here.desktop
+    readlink -f "$(command -v code)" | sed "s/^/code-path /"
     dpkg-query -W -f "terminal xfce4-terminal \${Version}\n" xfce4-terminal
     plink -V 2>&1 | head -1 | sed "s/^/plink /"; puttygen --version 2>&1 | head -1 | sed "s/^/puttygen /"
     command -v putty > /dev/null && echo "putty there"
@@ -211,8 +297,12 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   ' 2>&1)"
   printf '%s\n' "$out" | grep -q "^code $(pin VSCODE_VERSION)\$" || fail "VS Code is not $(pin VSCODE_VERSION): $(printf '%s\n' "$out" | grep '^code')"
   # Electron's own sandbox needs namespaces that Docker's default seccomp refuses on a Linux kernel (CI's runner; Docker
-  # Desktop's VM lets them through, so only CI sees the crash): the launcher starts VS Code without it
-  printf '%s\n' "$out" | grep -q '^code-exec /usr/share/code/code --no-sandbox ' || fail "VS Code's launcher does not pass --no-sandbox: $(printf '%s\n' "$out" | grep '^code-exec')"
+  # Desktop's VM lets them through): the menu entry and `code` typed in a terminal go through one wrapper, which drops
+  # the sandbox only where a user namespace cannot be made (checked on the running process below)
+  printf '%s\n' "$out" | grep -qx 'code-exec /usr/local/bin/code --password-store=basic %F' || fail "VS Code's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^code-exec')"
+  printf '%s\n' "$out" | grep -qx 'code-path /usr/local/bin/code' || fail "code typed in a terminal is not the wrapper: $(printf '%s\n' "$out" | grep '^code-path')"
+  printf '%s\n' "$out" | grep -q '^start-here-exec xfce4-terminal .*--command=/usr/local/bin/ade-computer-start-here$' || fail "no Start here launcher running ade setup"
+  docker run --rm --entrypoint grep "$IMG" -qx 'ade setup' /usr/local/bin/ade-computer-start-here || fail "Start here does not run ade setup"
   printf '%s\n' "$out" | grep -q '^terminal xfce4-terminal [0-9]' || fail "the desktop's terminal is not installed"
   printf '%s\n' "$out" | grep -q '^plink plink: Release' && printf '%s\n' "$out" | grep -q '^puttygen puttygen: Release' &&
     printf '%s\n' "$out" | grep -q '^putty there' || fail "PuTTY (putty, plink, puttygen) is not complete"
@@ -233,16 +323,23 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q '^invalid' && fail "a .desktop file is not valid: $(printf '%s\n' "$out" | grep '^invalid')"
   [ "$(printf '%s\n' "$out" | grep -c '^valid ade-computer-')" -ge 5 ] || fail "fewer menu entries than the graphical apps"
   # on the running desktop: the launchers are on the Desktop and each graphical app starts as ade from its launcher
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here $([ "$arch" = amd64 ] && echo better-terminal); do
     f="/home/ade/Desktop/ade-computer-$app.desktop"
     docker exec "$d" test -x "$f" || { fail "no desktop launcher $f"; continue; }
     docker exec -d "$d" sh -c "exec \$(sed -n 's/^Exec=//p' '$f' | sed 's/ %[A-Za-z]//g') > /tmp/ade-computer/app-$app.log 2>&1"
   done
   sleep 25
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here $([ "$arch" = amd64 ] && echo better-terminal); do
     docker exec "$d" pgrep -u ade -f "$(app_process "$app")" > /dev/null ||
       fail "$app did not start on the desktop: $(docker exec "$d" tail -3 "/tmp/ade-computer/app-$app.log" 2> /dev/null)"
   done
+  docker exec "$d" pgrep -u ade -fx 'bash /usr/local/bin/ade setup|/bin/bash /usr/local/bin/ade setup' > /dev/null || fail "Start here is not running ade setup"
+  # VS Code's sandbox: dropped exactly when this computer cannot make a user namespace
+  if docker exec "$d" unshare -U true 2> /dev/null; then
+    docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null && fail "VS Code runs without its sandbox where a user namespace works"
+  else
+    docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null || fail "VS Code runs with a sandbox that cannot work here"
+  fi
   health_is "$d" healthy 30 || fail "the desktop is not healthy with the apps open"
   [ "$FAILS" = "$f0" ] && pass; }
 
@@ -252,12 +349,21 @@ image_no_secret() { T=image_no_secret; local f0="$FAILS" x="ade-computer-test-sc
   bad="$(grep -Ei '^ARG' image/Dockerfile | grep -Ei 'TOKEN|KEY|SECRET|PASS|AUTH|LOGIN|CRED' || true)"; [ -z "$bad" ] || fail "a build argument can carry a secret: $bad"
   bad="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMG" | grep -Ei '^[A-Z_]*(TOKEN|SECRET|PASSWORD|API_KEY|OAUTH)[A-Z_]*=' || true)"
   [ -z "$bad" ] || fail "an image variable can carry a secret: $bad"
-  # gitleaks (the image's own, as ade) on the build context, on the image's /home, /etc and /opt, and on its history
+  # gitleaks (the image's own, as ade) on the build context, on the image's whole filesystem, and on its history
   tar -C image -cf - . | docker run -i --rm --entrypoint /bin/bash "$IMG" -c \
     'mkdir -p /tmp/s && tar -xf - -C /tmp/s && gitleaks dir /tmp/s --no-banner --redact --log-level warn' > "$TMP/gl" 2>&1 ||
     fail "gitleaks finds a secret in the build context: $(tail -5 "$TMP/gl")"
-  CTRS="$CTRS $x"; docker create --name "$x" "$IMG" > /dev/null
-  for d in home etc opt; do
+  CTRS="$CTRS $x ade-computer-test-scanfs-$S"; docker create --name "$x" "$IMG" > /dev/null
+  # the whole filesystem of one device, scanned in place (nothing copied: a copy of a 5 GB image filled Docker's disk):
+  # the image's own gitleaks, as root in a throwaway container, over each top-level folder but /proc, /sys and /dev
+  docker run --rm --name "ade-computer-test-scanfs-$S" --user 0 --network none --entrypoint /bin/bash "$IMG" -c \
+    'printf "%s\n" "$1" > /tmp/gl.toml; rc=0
+     for d in /*; do case "$d" in /proc|/sys|/dev) continue ;; esac; [ -d "$d" ] && [ ! -L "$d" ] || continue
+       mountpoint -q "$d" && continue
+       gitleaks dir "$d" --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20 || { echo "in $d"; rc=1; }
+     done; exit $rc' _ "$conf" > "$TMP/gl" 2>&1 ||
+    fail "gitleaks finds a secret in the image's filesystem: $(tail -5 "$TMP/gl")"
+  for d in home; do
     docker cp "$x:/$d" - 2> /dev/null | docker run -i --rm --entrypoint /bin/bash "$IMG" -c \
       'printf "%s\n" "$1" > /tmp/gl.toml; mkdir -p /tmp/s && tar -xf - -C /tmp/s 2> /dev/null
        gitleaks dir /tmp/s --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20' _ "$conf" > "$TMP/gl" 2>&1 ||

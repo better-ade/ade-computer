@@ -1,9 +1,11 @@
 #!/bin/bash
 # A fake docker for tests/test_launcher.sh: no Docker needed. State lives in FAKE_DOCKER_DIR: c/<container>/ (status,
-# health, labels as key=value lines; optional mounts, env and diff), v/<volume> and i/<saved image>. Every call is appended to calls, one line, each argument
-# space-separated as given. FAKE_DOCKER_DIR/down makes `info` fail (Docker not running).
+# health, labels as key=value lines; optional mounts, env and diff), v/<volume>, n/<network> and i/<saved image>.
+# Every call is appended to calls, one line, each argument space-separated as given. FAKE_DOCKER_DIR/down makes `info`
+# fail (Docker not running); FAKE_DOCKER_DIR/fail_run_created makes `run` fail after it created the container, as a
+# real failed start does.
 set -u
-F="${FAKE_DOCKER_DIR:?}"; mkdir -p "$F/c" "$F/v"
+F="${FAKE_DOCKER_DIR:?}"; mkdir -p "$F/c" "$F/v" "$F/n"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
 label() { sed -n "s/^$2=//p" "$F/c/$1/labels" 2> /dev/null; }
 case "${1:-}" in
@@ -17,6 +19,8 @@ case "${1:-}" in
       *'.Mounts'*) if [ -e "$F/c/$c/mounts" ]; then cat "$F/c/$c/mounts"; else printf 'volume /home/ade\ntmpfs /run/ade-computer\nbind /run/ade-computer/password\n'; fi ;;
       *'.Config.Env'*) if [ -e "$F/c/$c/env" ]; then cat "$F/c/$c/env"; else echo ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password; fi ;;
     esac ;;
+  network)
+    case "$2" in inspect) [ -e "$F/n/$3" ] ;; create) : > "$F/n/${*: -1}" ;; rm) [ -e "$F/n/$3" ] && rm -f "$F/n/$3" ;; *) exit 1 ;; esac ;;
   volume)
     case "$2" in inspect) [ -e "$F/v/$3" ] ;; rm) [ -e "$F/v/$3" ] && rm -f "$F/v/$3" ;; *) exit 1 ;; esac ;;
   ps)
@@ -35,12 +39,15 @@ case "${1:-}" in
         --name) name="$2"; shift ;;
         --label) labels="$labels$2"$'\n'; shift ;;
         --mount) case "$2" in type=volume,src=*) v="${2#type=volume,src=}"; : > "$F/v/${v%%,*}" ;; esac; shift ;;
-        -e|-p|--cpus|--memory|--shm-size|--hostname|--restart|--group-add) shift ;;
+        --network) [ -e "$F/n/$2" ] || exit 125; shift ;;
+        -e|-p|--cpus|--memory|--shm-size|--hostname|--restart|--group-add|--pull) shift ;;
         --) shift; break ;;
       esac; shift; done
     [ -n "$name" ] && [ ! -d "$F/c/$name" ] || exit 125
     mkdir -p "$F/c/$name"; echo running > "$F/c/$name/status"; echo healthy > "$F/c/$name/health"
-    printf '%s' "$labels" > "$F/c/$name/labels"; echo "${1:-}" > "$F/c/$name/image"; echo "fakeid" ;;
+    printf '%s' "$labels" > "$F/c/$name/labels"; echo "${1:-}" > "$F/c/$name/image"
+    if [ -e "$F/fail_run_created" ]; then echo created > "$F/c/$name/status"; exit 125; fi
+    echo "fakeid" ;;
   start) [ -d "$F/c/$2" ] && echo running > "$F/c/$2/status" ;;
   stop) c="${*: -1}"; [ -d "$F/c/$c" ] && echo exited > "$F/c/$c/status" ;;
   rm) c="${*: -1}"; [ -d "$F/c/$c" ] && rm -rf "$F/c/$c" ;;

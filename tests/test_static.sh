@@ -20,8 +20,13 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   [ -z "$bad" ] || fail "packages.txt has a line that is not one package name: $bad"
   [ "$(grep -Evc '^(#.*)?$' "$P")" -gt 10 ] || fail "packages.txt is (nearly) empty"
   # the only apt install is the one that reads packages.txt, without recommended packages; nothing else installs from apt
-  n="$(cat $(build_files) | grep -Ec 'apt(-get)? +(-[a-z-]+ +)*install')"
-  [ "$n" = 1 ] || fail "$n apt installs in the build files; there must be exactly one (packages.txt)"
+  # two apt installs: the packages of packages.txt, and a fetched .deb (apt_local: a simulation first refuses anything
+  # it would add); dpkg -i is not used (a failed one leaves apt broken)
+  n="$(cat $(build_files) | grep -E 'apt(-get)? +(-[a-z-]+ +)*install' | grep -vc 'install -s ')"
+  [ "$n" = 2 ] || fail "$n apt installs in the build files; there must be two (packages.txt, and apt_local)"
+  grep -q 'needs packages that are not in packages.txt' "$I" && grep -q "apt-get install -s -q --no-install-recommends \"\$1\"" "$I" ||
+    fail "apt_local does not refuse a package whose dependencies are not in packages.txt"
+  grep -Eq 'dpkg +(-[a-z-]+ +)*-i' $(build_files) && fail "dpkg -i is used"
   grep -E 'apt-get +(-[a-z-]+ +)*install' "$I" | grep -q -- '--no-install-recommends' || fail "the apt install keeps recommended packages"
   grep -E 'apt-get +(-[a-z-]+ +)*install' "$I" | grep -q '"\${PKGS\[@\]}"' || fail "the apt install does not install PKGS"
   grep -Eq '^ *PKGS=\(\$\(apt_section "\$1"\)\)' "$I" && grep -Eq '^apt_section\(\).*"\$here/packages\.txt"' "$I" ||
@@ -31,10 +36,14 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   # versions.env: NAME=value lines only; each tool's version; every sha256 is 64 hex
   bad="$(grep -Ev '^(#.*)?$' "$V" | grep -Ev '^[A-Z][A-Z0-9_]*(_amd64|_arm64)?=[A-Za-z0-9.@/:_-]+$' || true)"
   [ -z "$bad" ] || fail "versions.env has a line that is not NAME=value: $bad"
-  for n in UBUNTU_DIGEST ADE_CLI_COMMIT ADE_CLI_SHA256 ADE_CLI_INSTALL_SHA256 CLAUDE_VERSION NODE_VERSION BUN_VERSION \
+  for n in UBUNTU_DIGEST ADE_COMPUTER_VERSION ADE_CLI_VERSION ADE_CLI_SHA256 ADE_CLI_RELEASE_SHA256 ADE_CLI_INSTALL_SHA256 CLAUDE_VERSION NODE_VERSION BUN_VERSION \
            GITLEAKS_VERSION PLAYWRIGHT_MCP_VERSION; do
     grep -q "^$n=" "$V" || fail "versions.env has no $n"; done
-  grep -Eq '^ADE_CLI_COMMIT=[0-9a-f]{40}$' "$V" || fail "ADE_CLI_COMMIT is not a full commit id"
+  # ade-cli: a release tag, its ade checked against its release.json too; the marker's version is this repo's
+  grep -Eq '^ADE_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$V" || fail "ADE_CLI_VERSION is not a release version"
+  grep -q 'releases/download/v${ADE_CLI_VERSION}/release.json' "$I" && grep -q 'releases/download/v${ADE_CLI_VERSION}/ade"' "$I" || fail "ade does not come from its release"
+  grep -q 'does not name the pinned ade' "$I" || fail "ade is not checked against its release.json"
+  grep -q "^ADE_COMPUTER_VERSION=$(tr -d ' \n' < VERSION)\$" "$V" || fail "ADE_COMPUTER_VERSION is not VERSION ($(tr -d ' \n' < VERSION))"
   bad="$(grep -E '_SHA256(_amd64|_arm64)?=' "$V" | grep -Ev '=[0-9a-f]{64}$' || true)"
   [ -z "$bad" ] || fail "a sha256 in versions.env is not 64 hex: $bad"
   grep -q "^UBUNTU_DIGEST=$(sed -n 's/^FROM ubuntu:24\.04@//p' "$D")\$" "$V" || fail "the FROM digest is not versions.env's UBUNTU_DIGEST"
@@ -114,17 +123,18 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" bad f
   grep -Eq '^RUN bash /usr/local/lib/ade-computer/install\.sh --desktop$' "$D" && grep -Eq '^RUN ADE_COMPUTER_IMAGE=1 bash /usr/local/lib/ade-computer/install\.sh --tools$' "$D" ||
     fail "the Dockerfile does not run both parts"
   grep -Eq '^(ADD|ARG) ' "$D" && fail "the Dockerfile has an ADD or an ARG"
-  bad="$(grep -E '^COPY ' "$D" | grep -Ev '^COPY ([a-z]+\.(sh|txt|env) )+/usr/local/lib/ade-computer/$' || true)"
+  bad="$(grep -E '^COPY ' "$D" | grep -Ev '^COPY ([a-z-]+\.(sh|txt|env|py) )+/usr/local/lib/ade-computer/$' || true)"
   [ -z "$bad" ] || fail "the Dockerfile copies something other than the image's files: $bad"
   grep -Eiq '\b(apt|apt-get|curl|wget|dpkg|npm|pip|useradd)\b' <(grep -Ev '^#' "$D") && fail "the Dockerfile installs something itself"
   # every file the script installs from its folder is one the Dockerfile copies, and is in the repo
-  for f in $(grep -Eo '\$here/[a-z]+\.(sh|txt|env)' "$I" | sed 's|\$here/||' | sort -u); do
+  for f in $(grep -Eo '\$here/[a-z-]+\.(sh|txt|env|py)' "$I" | sed 's|\$here/||' | sort -u); do
     [ -f "image/$f" ] || fail "install.sh uses image/$f, which is missing"
     grep -E '^COPY ' "$D" | grep -qw "$f" || fail "the Dockerfile does not copy $f"; done
   grep -q 'id -u)" = 0' "$I" || fail "install.sh does not insist on root"
   grep -q 'DEBIAN_FRONTEND=noninteractive' "$I" || fail "install.sh can ask a question"
   # outside the image build no user is removed
-  grep -E 'userdel' "$I" | grep -qv 'ADE_COMPUTER_IMAGE:-}" = 1' && fail "install.sh can remove a user outside the image build"
+  grep -q '^IMAGE=0; \[ "\${ADE_COMPUTER_IMAGE:-}" = 1 \] && IMAGE=1$' "$I" || fail "IMAGE does not come from ADE_COMPUTER_IMAGE=1 alone"
+  grep -E 'userdel' "$I" | grep -qv '\[ "\$IMAGE" = 1 \]' && fail "install.sh can remove a user outside the image build"
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_pins; static_arch; static_ci; install_script_alone
