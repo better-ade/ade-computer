@@ -1,6 +1,6 @@
 #!/bin/bash
 # A fake docker for tests/test_launcher.sh: no Docker needed. State lives in FAKE_DOCKER_DIR: c/<container>/ (status,
-# health, labels as key=value lines, args) and v/<volume>. Every call is appended to calls, one line, each argument
+# health, labels as key=value lines; optional mounts, env and diff), v/<volume> and i/<saved image>. Every call is appended to calls, one line, each argument
 # space-separated as given. FAKE_DOCKER_DIR/down makes `info` fail (Docker not running).
 set -u
 F="${FAKE_DOCKER_DIR:?}"; mkdir -p "$F/c" "$F/v"
@@ -14,6 +14,8 @@ case "${1:-}" in
       '{{.State.Status}}') cat "$F/c/$c/status" ;;
       *State.Health*) [ "$(cat "$F/c/$c/status")" = running ] && cat "$F/c/$c/health" || echo unhealthy ;;
       *'.Config.Labels "ade-computer.'*) k="${fmt#*ade-computer.}"; label "$c" "ade-computer.${k%%\"*}" ;;
+      *'.Mounts'*) if [ -e "$F/c/$c/mounts" ]; then cat "$F/c/$c/mounts"; else printf 'volume /home/ade\ntmpfs /run/ade-computer\nbind /run/ade-computer/password\n'; fi ;;
+      *'.Config.Env'*) if [ -e "$F/c/$c/env" ]; then cat "$F/c/$c/env"; else echo ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password; fi ;;
     esac ;;
   volume)
     case "$2" in inspect) [ -e "$F/v/$3" ] ;; rm) [ -e "$F/v/$3" ] && rm -f "$F/v/$3" ;; *) exit 1 ;; esac ;;
@@ -22,8 +24,8 @@ case "${1:-}" in
     for d in "$F"/c/*; do [ -d "$d" ] || continue; c="${d##*/}"
       case "$fmt" in
         '{{.Label "ade-computer.port"}}') label "$c" ade-computer.port ;;
-        *) printf '%s\t%s\t%s\t%s\t%s\n' "$(label "$c" ade-computer.name)" "$(cat "$d/status")" "$(label "$c" ade-computer.port)" \
-             "2 hours ago" "$(label "$c" ade-computer.project)" ;;
+        *) printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(label "$c" ade-computer.name)" "$(cat "$d/status")" "$(label "$c" ade-computer.port)" \
+             "2 hours ago" "$(label "$c" ade-computer.task)" "$(label "$c" ade-computer.project)" ;;
       esac; done ;;
   run)
     [ ! -e "$F/fail_run" ] || exit 125
@@ -42,6 +44,14 @@ case "${1:-}" in
   start) [ -d "$F/c/$2" ] && echo running > "$F/c/$2/status" ;;
   stop) c="${*: -1}"; [ -d "$F/c/$c" ] && echo exited > "$F/c/$c/status" ;;
   rm) c="${*: -1}"; [ -d "$F/c/$c" ] && rm -rf "$F/c/$c" ;;
+  diff) if [ -e "$F/c/$2/diff" ]; then cat "$F/c/$2/diff"; else printf 'C /tmp\n'; fi ;;
+  commit) c="${*: -2:1}"; [ -d "$F/c/$c" ] || exit 1; mkdir -p "$F/i"; : > "$F/i/${*: -1}" ;;
+  images) for f in "$F"/i/"$2":*; do [ -e "$f" ] || continue; printf '%s\t%s\t%s\n' "${f##*:}" 1.2GB "3 minutes ago"; done ;;
+  image)
+    case "$2" in
+      inspect) case "$3" in *-saved:*) [ -e "$F/i/$3" ] ;; *) true ;; esac ;;
+      rm) [ -e "$F/i/$3" ] && rm -f "$F/i/$3" ;;
+      *) exit 1 ;; esac ;;
   logs) echo "fake logs" ;;
   exec) echo "fake exec" ;;
   *) exit 0 ;;

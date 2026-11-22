@@ -3,12 +3,12 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: the image (PC1) and the launcher (PC2) are built. See `docs/stories/`.
+Status: the image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built. See `docs/stories/`.
 
 | Part | What it is |
 |---|---|
 | **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
-| **Launcher** | `bin/ade-computer up <name>` starts a computer; `list`, `open`, `shell`, `stop`, `rm` manage them; several can run at once |
+| **Launcher** | `bin/ade-computer up <name>` starts a computer, per project or per task; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
 
 What a computer is not given: your home folder, your keys, the Docker socket, or a port anyone else can reach.
 A project folder is shared with it only when you name one.
@@ -125,6 +125,32 @@ It is given nothing else of your machine: no other folder, no Docker socket, no 
 `up` on a running computer changes nothing and prints its address; on a stopped one it starts it again, same home.
 
 Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing or not running; 4 no such computer.
+
+### Per project or per task
+
+A computer per project is the default: long-lived, named by you, its home kept until `rm`. A computer per task:
+
+```
+bin/ade-computer up fix-login --task PROJ-123 --project ~/Project/shop --image ade-computer:dev   # labelled with its ticket
+bin/ade-computer up try-it --ephemeral --image ade-computer:dev   # a throwaway: stop or rm deletes it with its home, no question
+```
+
+`list` shows each computer's task next to its project.
+
+### Saved images
+
+```
+bin/ade-computer save web                 # web's installed state as the local image ade-computer-saved:web
+bin/ade-computer save web base-v2         # ... with a tag of your choice
+bin/ade-computer up web2 --from base-v2   # a new computer from it (its own home, password and port)
+bin/ade-computer images                   # the saved images, with size and age
+bin/ade-computer rmi base-v2              # asks, then removes it
+```
+
+`save` uses `docker commit`, which pauses the computer while it copies. **A saved image never holds the home volume**:
+the Claude login, your keys and the project files live there, and a commit does not include a volume. `save` refuses
+when the desktop password could be inside the image (it is only ever mounted as a file). Saved images stay on this
+machine: the launcher never pushes them anywhere.
 
 ## Checks
 

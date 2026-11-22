@@ -46,7 +46,8 @@ breaking change and needs a new major version.
 - **Address:** `http://127.0.0.1:<port>/`, the port the first free one from 6080 to 6179 that no other computer has,
   chosen once and kept across restarts. Published as `-p 127.0.0.1:<port>:6080` only.
 - **Password:** `~/.config/ade/computers/<name>/password` (folder 0700; file 0600, 24 random letters and digits),
-  mounted read-only at `/run/ade-computer/password` with `ADE_COMPUTER_PASSWORD_FILE` naming that path. On a Linux host
+  mounted read-only at `/run/ade-computer/password` (from PC3: inside a tmpfs at `/run/ade-computer`) with
+  `ADE_COMPUTER_PASSWORD_FILE` naming that path. On a Linux host
   whose user is not uid 1000 the file is 0640 and the container gets `--group-add <this user's gid>` so `ade` can read
   it (the 0700 folder still keeps every other user out). Removed by `rm` (not by `rm --keep-home`).
 - **Given to a computer:** its home volume, its password file, the `--project` folder (at
@@ -71,3 +72,17 @@ provides the same, for a computer named `<name>`:
   reachable without the password) and the **password hand-off**: the password reaches the computer as a file only
   `ade` reads, never on a command line, in an environment a status command shows, or in a saved image.
 A driver's machine is installed with `image/install.sh --tools` (and `--desktop` where it has no desktop).
+
+## Task computers and saved images (PC3)
+- **More of `up`:** `--task <ref>` (`[A-Za-z0-9][A-Za-z0-9._#-]{0,63}`, label `ade-computer.task`), `--ephemeral` (label
+  `ade-computer.ephemeral=1`, `--restart no`, needs a home volume that does not exist yet; `stop` and `rm` remove the
+  container, the home volume and the password folder without a question), `--from <tag>` (the image
+  `ade-computer-saved:<tag>`; not with `--image`). `list` columns: NAME STATE ADDRESS TASK PROJECT AGE.
+- **Saved images:** `save <name> [<tag>]` commits (paused) to `ade-computer-saved:<tag>`, tag `[a-z0-9][a-z0-9._-]{0,63}`,
+  default the name; refused (exit 1) unless the password is a bind mount at `/run/ade-computer/password` inside a tmpfs
+  at `/run/ade-computer`, the environment has no `ADE_COMPUTER_PASSWORD`, and `docker diff` shows nothing under
+  `/run/ade-computer/` and no `vncpw`.
+  `images` lists TAG SIZE AGE; `rmi <tag> [--yes]` asks first. Never pushed, tagged for a registry or signed in
+  anywhere. `ADE_COMPUTER_SAVED_REPO` names another local repository (tests).
+- **Driver additions:** `drv_save`, `drv_saved_exists`, `drv_images`, `drv_rmi`, and what `save` checks: `drv_mounts`,
+  `drv_env`, `drv_diff` (a cloud driver's save must make the same promise: no home, no password, no login).

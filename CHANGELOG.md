@@ -11,6 +11,9 @@
 - The launcher (PC2): `bin/ade-computer up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`,
   `open`, `shell`, `stop`, `rm`: one container and home volume per computer, its own password file and its own port on
   127.0.0.1, nothing else of the host unless a project folder is named.
+- Task computers and saved images (PC3): `up --task <ref>`, `up --ephemeral` (removed with its home by `stop` or `rm`),
+  `save <name> [<tag>]` (docker commit to the local `ade-computer-saved:<tag>`, never the home or the password),
+  `up --from <tag>`, `images`, `rmi`.
 - CI builds and tests the image (linux/amd64); the release publishes both architectures to ghcr.io as a private package.
 
 ## 0.0.1
