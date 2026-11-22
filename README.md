@@ -3,15 +3,16 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: the image (PC1) is built; the launcher (PC2) is next. See `docs/stories/`.
+Status: the image (PC1) and the launcher (PC2) are built. See `docs/stories/`.
 
 | Part | What it is |
 |---|---|
 | **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
-| **Launcher** | `bin/ade-computer up <name>` starts a computer; `list`, `open`, `shell`, `stop`, `rm` manage them; several can run at once (PC2) |
+| **Launcher** | `bin/ade-computer up <name>` starts a computer; `list`, `open`, `shell`, `stop`, `rm` manage them; several can run at once |
 
-What a computer is not given: your home folder, your keys, the Docker socket, or a port anyone else can reach.
-A project folder is shared with it only when you name one.
+A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
+when you name one. It can reach the internet and, on Docker Desktop, services on this machine that listen on localhost:
+see "What a computer can reach" below.
 
 ## The image
 
@@ -19,7 +20,7 @@ A project folder is shared with it only when you name one.
 docker build -t ade-computer image
 ```
 
-Until the launcher exists, start one computer by hand. The desktop password is a file (at least 8 characters) that
+The launcher (below) does all this for you. By hand: the desktop password is a file (at least 8 characters) that
 only the container reads; the desktop is published on `127.0.0.1` only:
 
 ```
@@ -113,6 +114,66 @@ package (it never changes the package's visibility). To pull it, sign in to the 
 docker login ghcr.io -u <your GitHub user>
 docker pull ghcr.io/better-ade/ade-computer:0.1.0
 ```
+
+## The launcher
+
+`bin/ade-computer` starts and manages computers, one container each. It runs on macOS (bash 3.2) and Linux, and needs
+only Docker.
+
+```
+bin/ade-computer up web --image ade-computer:dev                   # a computer named web, from your local build
+bin/ade-computer up shop --project ~/Project/shop --image ade-computer:dev   # shares that one folder, nothing else
+bin/ade-computer list                                              # every computer: state, address, project, age
+bin/ade-computer open web                                          # its address and where its password is
+bin/ade-computer shell web                                         # a terminal in it, as ade
+bin/ade-computer stop web                                          # stopped; its home and installs are kept
+bin/ade-computer rm web                                            # asks, then removes it and its home
+```
+
+Without `--image` it uses `ghcr.io/better-ade/ade-computer:<this version>` (private: `docker login ghcr.io` first; see
+above) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
+
+Each computer gets:
+- its own container `ade-computer-<name>` and home volume `ade-computer-<name>-home` (kept until `rm`; `rm --keep-home`
+  keeps it for a later `up`);
+- its own random desktop password in `~/.config/ade/computers/<name>/password` (folder 0700, file 0600), handed to the
+  container as a read-only file, never on a command line or in its environment, and never printed: open the file to
+  copy it;
+- its own port on `127.0.0.1` (the first free one from 6080), kept across restarts: `http://127.0.0.1:<port>/`;
+- its own Docker network `ade-computer-<name>-net` (made at `up`, removed at `rm`), so computers cannot reach each other;
+- limits: 2 CPUs and 4 GB of memory unless `--cpus` and `--memory` say otherwise.
+
+No other folder of this machine is shared, nor the Docker socket, nor any extra privilege. `--project` refuses a folder
+that does not exist, a path with a control character, and any folder that is, or holds: your home (as `$HOME` says and
+as the system records it, in any capitals), the launcher's store, `~/.config`, `~/.ssh`, `~/.docker`, `~/.gnupg`,
+`~/.aws`, `~/.claude*`, the Docker socket's folder, or a system folder (`/`, `/etc`, `/run`, `/var`, `/usr`, `/bin`,
+`/sbin`, and on macOS `/private/var`, `/private/etc`, `/Library`, `/System`). `up` on a running computer changes nothing
+and prints its address; on a stopped one it starts it again, same home. Either way a computer keeps the options it was
+made with (`rm` and `up` again to change them). `stop`, `rm` and `shell` act only on computers this launcher made here.
+
+Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing or not running; 4 no such computer.
+
+## What a computer can reach
+
+A computer is a container, not a separate machine, and it is not fully walled off from this one:
+
+- **The internet.** A computer can reach any address on the internet.
+- **Services on this machine.** On Docker Desktop (macOS, Windows) a computer can reach services on this machine that
+  listen only on localhost (127.0.0.1), through the name `host.docker.internal`. That includes the other computers'
+  desktop ports, where the desktop password is the only barrier. On Linux a computer can reach services on this
+  machine that listen on every interface or on Docker's bridge.
+- **Other computers.** Each computer has its own Docker network (`ade-computer-<name>-net`), so computers cannot reach
+  each other directly; they can still reach each other's desktop ports through this machine, as above.
+- **The desktop's port.** Each desktop is published on this machine's 127.0.0.1 only, so other machines on your network
+  cannot reach it. On this machine the desktop password is the only barrier: VNC checks only its first 8 characters,
+  nothing slows down or locks out wrong guesses, and a web page open in your own browser can try to connect to that
+  port (noVNC refuses a connection that does not come from the desktop's own page, so a page from elsewhere cannot try
+  passwords through your browser; any program on this machine still can).
+- **Not built:** full isolation from this machine. Closing the route to this machine's local services is a later
+  decision.
+- **Meanwhile:** while a computer runs an agent you do not trust, do not run sensitive services on this machine that
+  listen on localhost (databases, admin pages, development servers holding real data), and stop the computers you do
+  not need.
 
 ## Checks
 
