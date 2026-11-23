@@ -184,6 +184,41 @@ holds everything changed outside the home**: an image saved from a computer an a
 agent, and a computer started from it runs whatever that agent left in it, at start, with the same rights as any
 computer. Saved images stay on this machine: the launcher never pushes them anywhere, and `--from` never pulls.
 
+### Install ADE on an Orgo computer
+
+[Orgo](https://www.orgo.ai) rents cloud Ubuntu desktops. It does not run Docker images, so there the installer is run
+on a computer you already have:
+
+1. Create a Linux computer in Orgo (its dashboard, or `orgo computers create`). ADE installs on Ubuntu 24.04 only; the
+   command asks the computer and stops before copying anything if it is something else.
+2. Sign in to Orgo's own CLI on this machine: `orgo login` (the CLI: <https://docs.orgo.ai/guides/cli>).
+3. Run the command with the computer's id (the last part of its page's address) or its name:
+
+```
+bin/ade-computer install --on orgo 8e0c1d2f-3a4b-4c5d-9e6f-7a8b9c0d1e2f
+bin/ade-computer install --on orgo my-computer            # by name: letters, digits, . _ and -
+bin/ade-computer install --on orgo my-computer --by-hand  # only prints the commands to do it yourself over SSH
+```
+
+4. Open the computer's desktop in Orgo (the command prints the link), open a terminal, type `ade`.
+
+What the command does: it copies `image/install.sh`, `packages.txt`, `versions.env` and `apps.sh` of this checkout into
+a new folder on the computer that only root reads, compares the sha256 of each copy with the file here before anything
+runs, runs `install.sh --tools` (several minutes; its output is kept in
+`~/.config/ade/computers/orgo.<computer>/install.log`), shows `ade version` from the computer, and removes the folder.
+It is safe to run again. If something fails it says in one line what, says what was and was not changed on the
+computer, and offers to try again, to show the commands to run by hand, or to stop. `bin/ade-computer list` shows the
+computers installed this way, with the state `orgo`.
+
+- **Orgo bills its computers by the hour, for as long as they run. ADE does not stop them**, and this command never
+  creates, starts, stops, resizes or deletes a computer: do that in Orgo.
+- **The sign-in is Orgo's.** `ade-computer` reads, stores and prints no Orgo key; it starts `orgo` without
+  `ORGO_API_KEY` and `ORGO_API_BASE_URL`, so a key in your shell is not passed on. Sign in with `orgo login`.
+- **On an Orgo computer you are root**, in its desktop and its terminal, so `ade` runs as root there. `install.sh` also
+  creates a user `ade` with `sudo` and no password, as on any plain machine (above, "Without Docker").
+- Not tried against a real Orgo account yet: the tests use a fake `orgo`. What Orgo's documentation leaves open is
+  listed in `docs/stories/PC5-orgo-install.md`.
+
 ## What a computer can reach
 
 A computer is a container, not a separate machine, and it is not fully walled off from this one:

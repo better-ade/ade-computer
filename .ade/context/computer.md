@@ -120,3 +120,35 @@ A driver's machine is installed with `image/install.sh --tools` (and `--desktop`
   trusted as whatever used the computer it came from.
 - **Driver additions:** `drv_save`, `drv_saved_exists`, `drv_images`, `drv_rmi`, and what `save` checks: `drv_mounts`,
   `drv_env`, `drv_diff` (a cloud driver's save must make the same promise: no home, no password, no login).
+
+## Installing onto an Orgo computer (PC5)
+- **Command:** `install --on orgo <computer> [--by-hand]`; code in `lib/ade-computer-orgo.sh` (loaded only for it, and
+  for `list` when a record exists) and `lib/ade-computer-orgo-run.sh` (copied to the computer as `run.sh`).
+- **Computer:** its id (`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`) or its name
+  (`[A-Za-z0-9][A-Za-z0-9._-]{0,79}`); anything else exit 2 before `orgo` runs. It reaches `orgo` as one argument and is
+  in no script.
+- **The one Orgo call:** `orgo computers bash <computer> --timeout <seconds>`, the script on stdin; `orgo` is started
+  without `ORGO_API_KEY`, `ORGO_API_BASE_URL` and `ORGO_JSON`. Nothing else of Orgo is called: no create, start, stop,
+  resize, delete, file upload, key or credential file. `ADE_COMPUTER_ORGO` names another `orgo` (a test's fake).
+- **Each script** starts with `# ade-computer <mark> <stage> [<file>]`, `M=<mark>`, `d=/tmp/ade-computer-install.<token>`
+  (mark 16 hex, token 32 hex, new for each run) and ends by printing `<mark> end <status>`; an answer without that line
+  is a command that did not finish, whatever `orgo` exited with. Answers are lines `<mark> <key>=<value>`.
+- **Stages:** `connect` (Ubuntu 24.04, amd64 or arm64, root or `sudo -n`, desktop or not; else it stops, nothing
+  changed), `mkdir` (umask 077, plain `mkdir`), `put <file>` for each file (base64 in a quoted here-document), `check`
+  (`sha256sum`, compared here with the files of this checkout), `start` (`nohup setsid bash run.sh <--tools|--all>`,
+  detached), `poll` (at most 500 log lines and the status, every `ADE_COMPUTER_ORGO_POLL` seconds, default 10, for at
+  most `ADE_COMPUTER_ORGO_WAIT` seconds, default 3600), `verify` (`/etc/ade-computer` equals `VERSION`, `ade version`
+  answers), `cleanup` (stops `run.sh`'s process group if it still runs, removes the folder).
+- **Files copied:** `install.sh`, `packages.txt`, `versions.env`, `apps.sh`, `run.sh`; with no desktop on the computer
+  also `start.sh`, `health.sh`, `terminal.sh`, `start-here.sh`, `novnc-proxy.py`, and the part is `--all`. A file
+  `install.sh` starts to read must be added to this list.
+- **On the computer:** `run.sh` writes `pid` and `status` (install.sh's exit status) beside `install.log` in the folder.
+- **Here:** `~/.config/ade/computers/orgo.<computer, lower case>/` (0700): `install.log` (0600, the last run's) and,
+  after a run that succeeded, the record `orgo` (0600), exactly five lines: `driver=orgo`, `computer=`, `link=`
+  (`https://www.orgo.ai/computers/<id>`, or `https://www.orgo.ai/` for a name), `version=`, `installed=` (epoch
+  seconds). No secret. A dot is in no local computer's name, so the two kinds of folder cannot meet.
+- **`list`:** a row per record, NAME the computer, STATE `orgo`, ADDRESS the link; `orgo` is not called. With Docker
+  missing and a record present it lists the Orgo rows and exits 0; a record not of that form is named on stderr,
+  skipped, and `list` exits 1.
+- **Exit codes:** 0 installed; 1 failed (a line saying where and why, a line saying what was and was not changed, the
+  three choices); 2 input refused; 3 `orgo` missing or not signed in; 130 interrupted (the folder is removed first).

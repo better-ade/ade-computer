@@ -32,9 +32,18 @@
 #                        never in it; refused when the desktop password could be. Saved images stay on this machine.
 #   images               the saved images, with size and age
 #   rmi <tag> [--yes]    remove a saved image: asks first; without a terminal it refuses unless --yes is given
+# On Orgo (PC5; lib/ade-computer-orgo.sh, loaded only for it):
+#   install --on orgo <computer> [--by-hand]
+#        install ADE onto an Orgo computer you already made (its id, or its name: letters, digits, . _ and -). It
+#        copies the install files of this checkout into a new private folder there, checks their sha256, runs
+#        install.sh --tools, shows `ade version` and where to open the desktop, and removes the folder. Sign in first
+#        with Orgo's own CLI (orgo login): no key is read, stored or passed on here. It never creates, starts, stops
+#        or deletes an Orgo computer; Orgo bills it while it runs. --by-hand prints the commands to do the same over
+#        SSH and calls nothing. list shows the computers installed this way, with the state orgo.
 # Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
 # as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
-# computer. The Docker calls are the drv_* functions below (a cloud driver would provide the same ones).
+# computer. On Orgo: 1 the install failed; 3 Orgo's CLI missing or not signed in. The Docker calls are the drv_*
+# functions below (a cloud driver would provide the same ones).
 set -u
 unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer
@@ -247,7 +256,28 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
   wait_healthy "$name"; show "$name"
 }
 
-cmd_list() { local n s p port age t
+# --- Orgo (PC5): a record ~/.config/ade/computers/orgo.<computer>/orgo is a computer ADE was installed onto; the
+# Orgo code is a separate file, loaded only for install --on orgo and for list when such a record exists ----------
+orgo_any() { local f; for f in "$CONF"/orgo.*/orgo; do [ -f "$f" ] && return 0; done; return 1; }
+orgo_load() { [ -n "${ORGO_LOADED:-}" ] && return 0; . "$here/../lib/ade-computer-orgo.sh" || die 1 "cannot load $here/../lib/ade-computer-orgo.sh"; ORGO_LOADED=1; }
+cmd_install() { local on="" c="" has_c=0 byhand=0
+  while [ $# -gt 0 ]; do case "$1" in
+      --on) [ $# -ge 2 ] || usage; on="$2"; shift 2 ;;
+      --by-hand) byhand=1; shift ;;
+      -*) usage ;;
+      *) [ "$has_c" = 0 ] || usage; c="$1"; has_c=1; shift ;;
+    esac; done
+  [ "$has_c" = 1 ] && [ -n "$on" ] || usage
+  [ "$on" = orgo ] || die 2 "install --on: orgo is the one place ADE is installed onto, not '$(clean "$on")'"
+  orgo_load; orgo_install "$c" "$byhand"; }
+# ---------------------------------------------------------------------------------------------------------------
+
+cmd_list() { local n s p port age t orgo=0
+  orgo_any && orgo=1
+  if [ "$orgo" = 1 ] && ! { command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; }; then
+    say "Docker is not running here: only the computers on Orgo are listed" >&2
+    printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
+    orgo_load; orgo_list_rows; return; fi
   drv_ready
   printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
   # the task and the project may be empty: the fields are split by hand, so an empty one keeps its place
@@ -257,7 +287,8 @@ cmd_list() { local n s p port age t
     [ -n "$n" ] || continue
     n="$(clean "$n")"; s="$(clean "$s")"; port="$(clean "$port")"; age="$(clean "$age")"; t="$(clean "$t")"; p="$(clean "$p")"
     printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "http://127.0.0.1:$port/" "${t:--}" "${p:--}" "$age"
-  done; }
+  done
+  [ "$orgo" = 0 ] || { orgo_load; orgo_list_rows; }; }
 
 need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
 # owned <name>: a computer this launcher made: its folder (the host-side record) is here and, when its container
@@ -357,6 +388,7 @@ case "${1:-}" in
   save) shift; cmd_save "$@" ;;
   images) shift; cmd_images "$@" ;;
   rmi) shift; cmd_rmi "$@" ;;
+  install) shift; cmd_install "$@" ;;
   -h|--help|help) usage ;;
   *) usage ;;
 esac

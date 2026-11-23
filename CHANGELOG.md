@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Orgo (PC5): `bin/ade-computer install --on orgo <computer>` installs ADE onto an Orgo computer you already made,
+  through Orgo's own CLI and sign-in: the install files of this checkout are copied to a new private folder there,
+  their sha256 is checked, `install.sh --tools` runs, `ade version` and the computer's page are shown, the folder is
+  removed. `--by-hand` prints the same as SSH commands. `list` shows these computers with the state `orgo`. No Orgo key
+  is read, stored or passed on, and no Orgo computer is created, started, stopped or deleted.
+
 ## 0.1.0
 
 - The image (PC1): Ubuntu 24.04 pinned by digest, an XFCE desktop through noVNC on port 6080 behind a password

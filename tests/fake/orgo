@@ -1,0 +1,57 @@
+#!/bin/bash
+# A fake `orgo` for tests/test_orgo.sh: it records every call and plays one Orgo computer. No network, no account.
+# FAKE_ORGO_DIR holds what it records and the computer's files:
+#   calls/<n>.args   the arguments, one per line          calls/<n>.env    the environment it was started with
+#   calls/<n>.stdin  the script it was given              calls/<n>.stage  the stage named on the script's first line
+#   remote/          the computer's /tmp: the launcher's scripts for the folder, the copies, the sha256 check, the
+#                    status checks and the removal are run for real, with /tmp/ade-computer-install. rewritten to here
+# It answers itself for connect, start and verify (nothing of install.sh ever runs). Settings:
+#   FAKE_ORGO_OS (ubuntu)  FAKE_ORGO_VERSION (24.04)  FAKE_ORGO_ARCH (amd64)  FAKE_ORGO_UID (0)  FAKE_ORGO_SUDO (1)
+#   FAKE_ORGO_DESKTOP (1)  FAKE_ORGO_INSTALL_RC (0)  FAKE_ORGO_RUNNING (0: status checks that still say running)
+#   FAKE_ORGO_ADE ("ade 0.2.2")  FAKE_ORGO_MARKER (the repo's VERSION)
+#   FAKE_ORGO_CORRUPT=<file>   that file gets one more byte on the computer
+#   FAKE_ORGO_FAIL=<stage>:<code>   at that stage the CLI itself fails with that exit code and runs nothing
+#   FAKE_ORGO_FAIL_ONCE=1           ... the first time only
+set -u
+D="${FAKE_ORGO_DIR:?}"; mkdir -p "$D/calls" "$D/remote"
+n="$(ls "$D/calls" | grep -c '\.args$')"; n=$((n + 1)); c="$D/calls/$(printf '%03d' "$n")"
+printf '%s\n' "$@" > "$c.args"; env > "$c.env"
+[ "${1:-}" = computers ] && [ "${2:-}" = bash ] || { : > "$c.stdin"; echo "fake orgo: only 'computers bash' is expected: $*" >&2; exit 2; }
+cat > "$c.stdin"
+head="$(head -n 1 "$c.stdin")"
+case "$head" in '# ade-computer '*) ;; *) echo "fake orgo: no stage line" >&2; exit 2 ;; esac
+M="$(printf '%s' "$head" | awk '{print $3}')"; stage="$(printf '%s' "$head" | awk '{print $4}')"; arg="$(printf '%s' "$head" | awk '{print $5}')"
+printf '%s\n' "$stage" > "$c.stage"
+bash -n "$c.stdin" || { echo "fake orgo: the script of $stage is not valid bash" >&2; exit 2; }
+code=""; case "${FAKE_ORGO_FAIL:-}" in "$stage":*) code="${FAKE_ORGO_FAIL#*:}" ;; esac
+if [ -n "$code" ] && [ "${FAKE_ORGO_FAIL_ONCE:-}" = 1 ]; then [ ! -e "$D/failed" ] || code=""; : > "$D/failed"; fi
+if [ -n "$code" ]; then
+  case "$code" in 3) echo "x Not signed in. Run orgo login to get started." >&2 ;; *) echo "x Computer not found: sk_live_FAKEKEYINERROR0000" >&2 ;; esac
+  exit "$code"; fi
+dir="$(sed -n 's#^d=/tmp/\(ade-computer-install\.[0-9a-f]*\)$#\1#p' "$c.stdin" | head -n 1)"
+real() { sed "s#/tmp/ade-computer-install\\.#$D/remote/ade-computer-install.#g" "$c.stdin" > "$c.run"; bash "$c.run"; exit $?; }
+case "$stage" in
+  connect)
+    echo "$M os=${FAKE_ORGO_OS:-ubuntu}"; echo "$M version=${FAKE_ORGO_VERSION:-24.04}"; echo "$M arch=${FAKE_ORGO_ARCH:-amd64}"
+    echo "$M uid=${FAKE_ORGO_UID:-0}"; echo "$M sudo=${FAKE_ORGO_SUDO:-1}"; echo "$M desktop=${FAKE_ORGO_DESKTOP:-1}"; echo "$M end 0" ;;
+  mkdir|check|cleanup) real ;;
+  # a status check: FAKE_ORGO_RUNNING of them still say running, then the install's status is there
+  poll) r="$(cat "$D/running" 2> /dev/null || echo 0)"
+    if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$D/running"
+    elif [ -d "$D/remote/$dir" ] && [ ! -f "$D/remote/$dir/status" ]; then echo "${FAKE_ORGO_INSTALL_RC:-0}" > "$D/remote/$dir/status"; fi
+    real ;;
+  put) sed "s#/tmp/ade-computer-install\\.#$D/remote/ade-computer-install.#g" "$c.stdin" > "$c.run"; bash "$c.run"; rc=$?
+    [ "${FAKE_ORGO_CORRUPT:-}" != "$arg" ] || echo x >> "$D/remote/$dir/$arg"
+    exit "$rc" ;;
+  start)
+    [ -f "$D/remote/$dir/run.sh" ] && [ -f "$D/remote/$dir/install.sh" ] || { echo "no run.sh"; echo "$M end 1"; exit 1; }
+    sed -n 's/^part=//p' "$c.stdin" | head -n 1 > "$D/part"
+    printf '%s\n' 'install: bun-1.3.9 already installed' 'install: the user ade was already there; its sudo rules are left as they are' "install: done ($(cat "$D/part"))" > "$D/remote/$dir/install.log"
+    # (a process id no system gives, so the removal script's kill of its group reaches nothing)
+    echo 99999999 > "$D/remote/$dir/pid"; echo "${FAKE_ORGO_RUNNING:-0}" > "$D/running"
+    [ "${FAKE_ORGO_RUNNING:-0}" != 0 ] || echo "${FAKE_ORGO_INSTALL_RC:-0}" > "$D/remote/$dir/status"
+    echo "$M started=1"; echo "$M end 0" ;;
+  verify)
+    echo "$M marker=${FAKE_ORGO_MARKER:-$(tr -d ' \n' < "$(dirname "$0")/../../VERSION")}"; echo "$M aderc=${FAKE_ORGO_ADERC:-0}"; echo "$M ade=${FAKE_ORGO_ADE-ade 0.2.2}"; echo "$M end 0" ;;
+  *) echo "fake orgo: unknown stage $stage" >&2; exit 2 ;;
+esac
