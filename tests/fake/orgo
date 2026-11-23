@@ -26,7 +26,7 @@ bash -n "$c.stdin" || { echo "fake orgo: the script of $stage is not valid bash"
 code=""; case "${FAKE_ORGO_FAIL:-}" in "$stage":*) code="${FAKE_ORGO_FAIL#*:}" ;; esac
 if [ -n "$code" ] && [ "${FAKE_ORGO_FAIL_ONCE:-}" = 1 ]; then [ ! -e "$D/failed" ] || code=""; : > "$D/failed"; fi
 if [ -n "$code" ]; then
-  case "$code" in 3) echo "x Not signed in. Run orgo login to get started." >&2 ;; *) echo "x Computer not found: sk_live_FAKEKEYINERROR0000" >&2 ;; esac
+  case "$code" in 3) echo "x Not signed in. Run orgo login to get started." >&2 ;; *) echo "x Computer not found: sk_live""_FAKEKEYINERROR0000" >&2 ;; esac
   exit "$code"; fi
 dir="$(sed -n 's#^d=/tmp/\(ade-computer-install\.[0-9a-f]*\)$#\1#p' "$c.stdin" | head -n 1)"
 real() { sed "s#/tmp/ade-computer-install\\.#$D/remote/ade-computer-install.#g" "$c.stdin" > "$c.run"; bash "$c.run"; exit $?; }
