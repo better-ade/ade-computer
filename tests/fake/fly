@@ -6,8 +6,9 @@
 # out.<cmd>-<sub> (printed in place of the usual output), ips (what ips list prints), health (what machine exec
 # prints; default healthy), proxy_seconds (how long proxy listens; default until killed), fail_after.<cmd>-<sub>
 # (do it, then exit 1), stop_noop (machine stop succeeds and changes nothing),
-# exec_seconds (machine exec waits that long first). proxy --watch-stdin ends at the end of
-# its standard input, as fly's does.
+# exec_seconds (machine exec waits that long first), stop_seconds (machine stop waits that long first),
+# fail_next.<cmd>-<sub> (holds N: the next N such calls exit 1, nothing done), then.<cmd>-<sub> (a bash script run
+# after such a call). proxy --watch-stdin ends at the end of its standard input, as fly's does.
 set -u
 F="${FAKE_FLY_DIR:?}"; mkdir -p "$F/apps" "$F/stdin"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
@@ -16,6 +17,8 @@ pwd >> "$F/cwds"
 key="${1:-}-${2:-}"
 case "$key" in proxy-*|ssh-*) ;; *) cat > "$F/stdin/$N" ;; esac
 [ ! -e "$F/rc.$key" ] || exit "$(cat "$F/rc.$key")"
+if [ -e "$F/fail_next.$key" ]; then k="$(cat "$F/fail_next.$key")"
+  if [ "$k" -gt 0 ]; then echo $((k - 1)) > "$F/fail_next.$key"; exit 1; fi; fi
 [ ! -e "$F/out.$key" ] || { cat "$F/out.$key"; exit 0; }
 RC=0; [ ! -e "$F/fail_after.$key" ] || RC=1
 arg() { local a; for a in "$@"; do case "$a" in "--$W="*) printf '%s' "${a#--$W=}"; return ;; esac; done; }
@@ -41,7 +44,7 @@ case "$key" in
            "$(sed 's/=.*//' "$D/meta")" "$(sed 's/^[^=]*=//' "$D/meta")"
          else echo '[]'; fi ;;
     esac ;;
-  machine-stop) [ -e "$D/machine" ] || exit 1; [ -e "$F/stop_noop" ] || echo stopped > "$D/state" ;;
+  machine-stop) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/stop_seconds" ] || sleep "$(cat "$F/stop_seconds")"; [ -e "$F/stop_noop" ] || echo stopped > "$D/state" ;;
   machine-start) [ -e "$D/machine" ] || exit 1; echo started > "$D/state" ;;
   machine-destroy) [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$(last "$@")" ] || exit 1; rm -f "$D/machine" "$D/state" ;;
   machine-exec) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/exec_seconds" ] || sleep "$(cat "$F/exec_seconds")"; if [ -e "$F/health" ]; then cat "$F/health"; else echo healthy; fi ;;
@@ -57,4 +60,5 @@ time.sleep(float(sys.argv[2]))' "$p" "$(cat "$F/proxy_seconds" 2> /dev/null || e
   ssh-console) echo "fake ssh" ;;
   *) exit 0 ;;
 esac
+[ ! -e "$F/then.$key" ] || bash "$F/then.$key"
 exit "$RC"

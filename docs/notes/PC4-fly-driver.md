@@ -68,6 +68,21 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
   `fly machine exec` until it says `healthy` (10 minutes at most: the first start follows the build).
 - **Not on Fly:** `--project`, `--task`, `--ephemeral`, `--from`, `save`, `rm --keep-home`.
 
+## Fix round 2 (2026-11-29, owner-approved that day)
+After the adversarial review of 4754b45 the owner approved a second fix round for findings 1, 2, 3 and 5 (details and
+tests: the story's "Fix round 2"). The design points it adds:
+- **Stopping survives Ctrl-C.** Once `up` must stop a Machine, the stop (and, after an interrupt, the listing that
+  finds the Machine) runs as a background job with job control on (`set -m`), so it is in a process group of its own
+  and a terminal's Ctrl-C, sent to the foreground group, does not reach `fly`. The launcher waits for it in a loop that
+  outlasts interrupts. INT/TERM/HUP keep a handler that prints that the Machine may be running until the stop ends;
+  not "ignore", because an ignored signal is inherited and Go programs such as flyctl can take it back with
+  `os/signal`. Bash holds a second INT that arrives while its INT trap runs, so in the stop that follows a Ctrl-C a
+  second Ctrl-C prints nothing (it is held, not fatal); in the stop after any other failure the line shows.
+- **Fly decides whether a Machine exists.** A failed `fly machine list` is not an empty one: after `machine run` it
+  is asked again (5 tries); `rm` deletes nothing when it cannot list; the state of a record with no Machine is what
+  `fly machine list` says, and `stop`/`up` record a Machine Fly lists that the record missed.
+- **A record that cannot be written after the Machine exists** stops it by its id rather than ending `up`.
+
 ## Could not confirm from the documentation (the owner check settles them)
 
 - The exact text `fly` prints when not signed in.

@@ -68,8 +68,23 @@ Left, and why:
 - `up` of a running computer that fails its health check stops it: chosen so a broken Machine never keeps billing.
 - Two hubs in one organisation using the same computer name make different apps (random suffix) but `apps list`
   fallback in `rm` matches only this record's app name; not otherwise guarded (needs an account to see if it matters).
-- A Machine Fly makes after `machine run` already failed and was not yet listed is not stopped; `up` says
-  `ade-computer rm <name>` deletes it too.
+- A Machine Fly makes after `machine run` already failed and was not yet listed is not stopped by `up`; `up` says
+  `ade-computer stop <name>` stops it (since round 2, `stop` asks Fly) and `ade-computer rm <name>` deletes it.
 - Needs the owner's account to confirm: `USER ade` honoured, file-secret mode, the JSON state field, `--` accepted,
   amd64 image under 8 GB, websockify not also on IPv6 (bridge bind), `--network` with `fly proxy` on a custom private
   network, Machine metadata appearing once per Machine in `fly machine list --json`.
+- (review of 4754b45, finding 4) The Machine's metadata carries only the computer's name, so two hubs' computers of
+  the same name in one organisation cannot be told apart by it; and `rm` compares counts of metadata matches with
+  the listed ids, which is fragile. Follow-up: put a per-hub id in the metadata and match per Machine.
+- (review of 4754b45, finding 6) The health wait is counted (120 tries), not timed: a slow `machine exec` makes it
+  far longer than the 10 minutes it says. Follow-up: a deadline from the clock.
+
+## Fix round 2 (2026-11-29, owner-approved the same day; after the adversarial review of 4754b45; risk high)
+A second fix round, approved by the owner on 2026-11-29 for findings 1, 2, 3 and 5; 4 and 6 are left above. Each fix
+has a regression test in `fly_stop_rm_and_leftovers`, shown failing on 4754b45 and passing after.
+| Finding | Fix | Test (in `fly_stop_rm_and_leftovers`) |
+|---|---|---|
+| 1 (blocking) Two Ctrl-Cs left the Machine started, silently | the stop runs in a process group of its own (`set -m`, a background job the launcher waits for), so a terminal's Ctrl-C cannot kill it; while it runs INT/TERM/HUP have a handler (not "ignore") that says the Machine may be running until the stop ends | INT to the launcher's process group during the health wait and again during a slowed `machine stop`: the Machine is stopped |
+| 2 (blocking) One failed `machine list` after a good `machine run` made `up` say the Machine was not made | the listing is asked up to 5 times; if it still fails, `up` says a Machine may be running and billed, and how to stop it; for a record with no Machine, the state shown, `stop` and `up` ask Fly (`machine list --app`), and a Machine Fly lists is recorded and stopped | the fake's `machine list` fails once (up records the Machine), then on every try (up says so; `list` shows it started; `stop` stops it) |
+| 3 `rm` failed open when it could not list the Machines | a failed `machine list` is not an empty one: `rm` deletes nothing ("nothing deleted"), unless the organisation's app list lacks the app (an app whose create failed) | `rc.machine-list=1`: `rm --yes` deletes nothing |
+| 5 a record that could not be written after `machine run` left the Machine running | that failure stops the Machine (by its id) like any other | the record folder made read-only right after `machine run`: the Machine is stopped |

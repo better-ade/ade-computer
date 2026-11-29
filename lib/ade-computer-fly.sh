@@ -138,13 +138,22 @@ fly_has_tty() { { : < /dev/tty; } 2> /dev/null; }
 fly_ask() { local a; printf '%s ' "$1" > /dev/tty; IFS= read -r a < /dev/tty || return 1; [ "$a" = yes ]; }
 
 # --- state ------------------------------------------------------------------------------------------------------
-fly_machine_ids() { "$FLY_CMD" machine list --app="$1" --quiet < /dev/null 2> /dev/null | tr -d ' \r' | LC_ALL=C grep -E "$FLY_RE_MACHINE"; }
+# fly_machine_ids <app>: the ids of its Machines, one a line; 1 when fly cannot list them (not the same as none)
+fly_machine_ids() { local out; out="$("$FLY_CMD" machine list --app="$1" --quiet < /dev/null 2> /dev/null)" || return 1
+  printf '%s\n' "$out" | tr -d ' \r' | LC_ALL=C grep -E "$FLY_RE_MACHINE"; return 0; }
 fly_volume_ids() { "$FLY_CMD" volumes list --app="$1" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"vol_[a-z0-9]{4,40}"' | tr -d '"' | sort -u; }
-# fly_state <name>: started|stopped|... as Fly says; half-made when there is no Machine; unknown when fly cannot say
+# fly_state <name>: started|stopped|... as Fly says; half-made when Fly lists no Machine for a computer whose record
+# has none (a Machine the record missed is asked for, not trusted away); unknown when fly cannot say
 fly_state() { local app s; app="$(fly_get "$1" app)"
-  fly_made "$1" machine || { echo half-made; return; }
   s="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"state": *"[a-z_]{1,20}"' | head -1 | sed 's/.*"\([a-z_]*\)"$/\1/')"
+  fly_made "$1" machine || [ -n "$s" ] || { echo half-made; return; }
   echo "${s:-unknown}"; }
+# fly_adopt <name>: a Machine Fly lists in the app that the record missed is recorded (0); 1 when Fly lists none, 2
+# when fly cannot list them
+fly_adopt() { local id; fly_made "$1" machine && return 0
+  id="$(fly_machine_ids "$(fly_get "$1" app)")" || return 2; id="$(printf '%s\n' "$id" | head -1)"
+  [ -n "$id" ] || return 1
+  fly_set "$1" machine "$id"; fly_mark "$1" machine; }
 fly_healthy() { local app id out; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
   out="$("$FLY_CMD" machine exec --app="$app" -- "$id" /usr/local/bin/ade-computer-fly-health < /dev/null 2> /dev/null)"
   printf '%s\n' "$out" | tr -d '\r' | grep -Eqx '[[:space:]]*healthy[[:space:]]*'; }
@@ -156,20 +165,29 @@ fly_wait_healthy() { local i=0 s
     sleep "$FLY_POLL"; i=$((i + 1)); done
   fly_fail_stop "$1" "$1 did not turn healthy in 10 minutes; fly logs --app=$(fly_get "$1" app) says why"; }
 
-# fly_machine_stop <name>: stop its Machine and see that it is stopped (0), or say it may still run (1)
-fly_machine_stop() { local app id i=0 s; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
+# fly_machine_stop <name> [<id>]: stop its Machine (the record's, or <id>) and see that it is stopped (0), or say it
+# may still run (1)
+fly_machine_stop() { local app id i=0 s; app="$(fly_get "$1" app)"; id="${2:-$(fly_get "$1" machine)}"
   [ -n "$id" ] || return 0
   "$FLY_CMD" machine stop --app="$app" --timeout=20 -- "$id" < /dev/null > /dev/null 2>&1
   while [ "$i" -lt 12 ]; do s="$(fly_state "$1")"
     case "$s" in stopped|suspended|destroyed) return 0 ;; esac
     sleep "$FLY_POLL"; i=$((i + 1)); done
   return 1; }
-# fly_fail_stop <name> <why>: up failed after the Machine was made: stop it, say what still costs, exit 1
-fly_fail_stop() { local gb; gb="$(fly_get "$1" home)"
-  if fly_machine_stop "$1"; then
+# fly_bg <command>...: run it in a process group of its own (a Ctrl-C at the terminal reaches only the launcher's)
+# and wait for it, however often the launcher is interrupted meanwhile; its exit status
+fly_bg() { local pid rc; set -m; "$@" & pid=$!; set +m
+  while :; do wait "$pid"; rc=$?; [ "$rc" -gt 128 ] && kill -0 "$pid" 2> /dev/null || break; done; return "$rc"; }
+# fly_stopping <name>: from here on an interrupt does not end the launcher while it stops the Machine; it says so
+# (a handler, not "ignore": an ignored INT is inherited, and fly may take it back)
+fly_stopping() { FLY_STOP_NAME="$1"
+  trap 'echo "$PROG: still stopping $FLY_STOP_NAME; its Machine may be running and billed until this ends (fly machine list --app=$(fly_get "$FLY_STOP_NAME" app))" >&2' INT TERM HUP; }
+# fly_fail_stop <name> <why> [<id>]: up failed after the Machine was made: stop it, say what still costs, exit 1
+fly_fail_stop() { local gb id="${3:-$(fly_get "$1" machine)}"; fly_stopping "$1"; gb="$(fly_get "$1" home)"
+  if fly_bg fly_machine_stop "$1" "$id"; then
     die 1 "$2. Its Machine is stopped; the volume still costs money (\$$(fly_vol_monthly "${gb:-0}")/month) while it exists: ade-computer rm $1 removes it"
   else
-    die 1 "$2. fly could not stop its Machine, which may still be running and billed: fly machine stop --app=$(fly_get "$1" app) $(fly_get "$1" machine), or ade-computer rm $1"; fi; }
+    die 1 "$2. fly could not stop its Machine, which may still be running and billed: fly machine stop --app=$(fly_get "$1" app) $id, or ade-computer rm $1"; fi; }
 
 # fly_no_public <name>: the app has no address at all, or its Machine is stopped and up fails
 fly_no_public() { local app id out; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
@@ -185,14 +203,20 @@ fly_half() { local v=""; ! fly_made "$1" volume || v=" (its volume costs money w
 # other failure does, once fly has made it; fly_unguard ends that
 fly_guard() { FLY_UP_NAME="$1"; trap 'fly_interrupted "$FLY_UP_NAME"' INT TERM HUP; }
 fly_unguard() { trap - INT TERM HUP; }
-fly_interrupted() { local id; fly_unguard; id="$(fly_machine_ids "$(fly_get "$1" app)" | head -1)"
-  [ -z "$id" ] || { fly_set "$1" machine "$id"; fly_mark "$1" machine; }
-  fly_made "$1" machine || fly_half "$1" "up was interrupted before the Machine was made"
-  fly_fail_stop "$1" "up was interrupted"; }
+fly_interrupted() { local id app t; fly_stopping "$1"; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
+  if [ -z "$id" ]; then
+    t="$(mktemp "${TMPDIR:-/tmp}/ade-computer-fly-XXXXXX")" ||
+      die 1 "up was interrupted; cannot list $app's Machines, one of which may be running and billed (fly machine list --app=$app)"
+    fly_bg fly_machine_ids "$app" > "$t" || { rm -f -- "$t"
+      die 1 "up was interrupted; fly could not list $app's Machines, one of which may be running and billed: fly machine list --app=$app, then ade-computer stop $1 or ade-computer rm $1"; }
+    id="$(head -1 "$t")"; rm -f -- "$t"
+    [ -n "$id" ] || fly_half "$1" "up was interrupted before the Machine was made"
+    ( fly_set "$1" machine "$id" && fly_mark "$1" machine ) || true; fi
+  fly_fail_stop "$1" "up was interrupted" "$id"; }
 
 # --- up -----------------------------------------------------------------------------------------------------------
 # fly_up <name> <cpus> <memory as given> <image or ""> <cpu kind> <home GB> <yes 0|1> <other options 0|1>
-fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc
+fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc i
   fly_name_ok "$n" || die 2 "--on fly: a Fly computer's name is 1 to 31 of a-z, 0-9 and -, not ending in - and without --: '$n' is not"
   [ -f "$(fly_rec "$n")" ] && { fly_up_again "$n" "$opts" "$yes"; return; }
   fly_valid '^(shared|performance)$' "$kind" || die 2 "--cpu-kind: shared or performance, not '$kind'"
@@ -254,9 +278,12 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   if [ -n "$img" ]; then "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null
   else ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null ); fi
   rc=$?
-  id="$(fly_machine_ids "$app" | head -1)"
-  [ -z "$id" ] || { fly_set "$n" machine "$id"; fly_mark "$n" machine; }
-  [ -n "$id" ] || fly_half "$n" "fly could not make the Machine (if Fly made one after all, ade-computer rm $n deletes it too)"
+  # a listing that fails right after the Machine is made is asked again before up gives up on it
+  id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | head -1)"; i=$((i + 1)); done
+  [ -n "$id" ] || [ "$rc" != 0 ] || die 1 "fly made the Machine but cannot list it; it may be running and billed: fly machine list --app=$app shows it, ade-computer stop $n stops it, ade-computer rm $n deletes it"
+  [ -n "$id" ] || fly_half "$n" "fly could not make the Machine (if Fly made one after all, ade-computer stop $n stops it and ade-computer rm $n deletes it)"
+  # a record that cannot be written now stops the Machine, as any other failure does
+  ( fly_set "$n" machine "$id" && fly_mark "$n" machine ) || fly_fail_stop "$n" "cannot record the Machine $id in $(fly_rec "$n")" "$id"
   [ "$rc" = 0 ] || fly_fail_stop "$n" "fly machine run failed after making the Machine $id"
   fly_no_public "$n"
   fly_wait_healthy "$n"; fly_unguard
@@ -265,7 +292,7 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
 
 # fly_up_again <name> <options given 0|1> <yes 0|1>: a computer already on Fly
 fly_up_again() { local n="$1" s app region; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; region="$(fly_get "$n" region)"
-  s="$(fly_state "$n")"
+  fly_adopt "$n" || true; s="$(fly_state "$n")"
   case "$s" in
     half-made) die 1 "$n is half made on Fly.io; ade-computer rm $n removes what was made, then up it again" ;;
     started) [ "$2" = 0 ] || say "$n is already running on Fly.io; its options stay as they are" ;;
@@ -322,7 +349,10 @@ fly_shell() { local n="$1" app s a; fly_check "$n"; fly_ready; app="$(fly_get "$
 
 # --- stop ---------------------------------------------------------------------------------------------------------
 fly_stop() { local n="$1" app gb; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; gb="$(fly_get "$n" home)"
-  fly_made "$n" machine || die 1 "$n is half made on Fly.io; there is no Machine to stop (ade-computer rm $n removes what was made)"
+  # a half-made computer: Fly is asked whether there is a Machine after all (the record may have missed it)
+  fly_adopt "$n"; case $? in
+    1) die 1 "$n is half made on Fly.io; Fly lists no Machine in $app to stop (ade-computer rm $n removes what was made)" ;;
+    2) die 1 "fly could not list $app's Machines; one may be running and billed (fly machine list --app=$app)" ;; esac
   fly_machine_stop "$n" || die 1 "fly could not stop $n; it may still be running and billed (fly machine list --app=$app)"
   say "$n is stopped on Fly.io; its home volume (${gb:-?} GB) still costs money while it exists (\$$(fly_vol_monthly "${gb:-0}")/month), and so does the stopped Machine's root filesystem (\$$(fly_price_field rate rootfs_gb_month)/GB/month); ade-computer rm $n deletes them, ade-computer up $n starts it again"; }
 
@@ -337,7 +367,13 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
   if [ -z "$app" ] || ! fly_made "$n" app; then
     rm -rf "$(pwdir "$n")"; say "nothing of $n was made at Fly.io; its local record is removed"; return 0; fi
   fly_ready
-  ids="$(fly_machine_ids "$app")"; vols="$(fly_volume_ids "$app")"
+  # a listing that fails is not an empty one: nothing is deleted, unless the organisation's apps lack the app (an app
+  # whose create failed); then only the app's removal is tried, and its fallback below forgets the record
+  if ! ids="$(fly_machine_ids "$app")"; then
+    "$FLY_CMD" apps list --org="$(fly_get "$n" org)" --quiet < /dev/null 2> /dev/null > "$(pwdir "$n")/apps" && ! grep -qx -- "$app" "$(pwdir "$n")/apps" ||
+      die 1 "fly could not list $app's Machines; nothing deleted (ade-computer rm $n again)"
+    ids=""; fi
+  vols="$(fly_volume_ids "$app")"
   # each Machine in the app must name this computer in its metadata (ade_computer=<name>), or nothing is deleted
   if [ -n "$ids" ]; then
     local json want have other

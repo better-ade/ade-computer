@@ -45,6 +45,9 @@ sys.stdout.buffer.write(out); _, st = os.waitpid(pid, 0); sys.exit(os.waitstatus
 at() { local a="$1"; shift
   ADE_COMPUTER_FLY_ORG="$ORG" ADE_COMPUTER_FLY_REGION="$REG" ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 \
     python3 -I -c "$PTY" "$a" "$L" "$@" > "$TMP/out" 2>&1 < /dev/null; RC=$?; OUT="$(tr -d '\r' < "$TMP/out")"; ERR=""; }
+# the launcher in a process group of its own, Ctrl-C at its default (as at a terminal): `kill -s INT -- -<pid>` is a Ctrl-C
+PGRP='import os, sys, signal
+os.setpgid(0, 0); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
 calls() { cat "$FAKE_FLY_DIR/calls" 2> /dev/null; }
 ncalls() { calls | grep -c -- "$1" | tr -d ' '; }
 made() { calls | grep -E '^(apps create|secrets import|volumes create|machine run|ips allocate)' ; }
@@ -293,6 +296,35 @@ apps destroy --yes -- $app" ] || fail "rm of a half-made computer does not delet
   : > "$FAKE_FLY_DIR/fail_after.apps-create"; up_fly slow; rm -f "$FAKE_FLY_DIR/fail_after.apps-create"; app="$(app_of slow)"
   [ "$RC" = 1 ] && [ -d "$FAKE_FLY_DIR/apps/$app" ] || fail "the fake did not make the app"
   ac rm slow --yes; [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] || fail "an app made by a create that failed is not removed: $RC $ERR"
+  # round 2, finding 1: two Ctrl-Cs (INT to the launcher's whole process group, as a terminal sends it), the second
+  # while fly stops the Machine: the stop still reaches fly and the Machine is stopped (bash holds an INT that comes
+  # while its INT trap runs, so the "still stopping" line shows only for an interrupt during a stop of another failure)
+  fresh rm3; echo 'unhealthy: starting' > "$FAKE_FLY_DIR/health"; echo 1 > "$FAKE_FLY_DIR/exec_seconds"; echo 2 > "$FAKE_FLY_DIR/stop_seconds"
+  ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_TEST=1 python3 -I -c "$PGRP" "$L" up two --on fly --yes > "$TMP/o5" 2>&1 < /dev/null & lp=$!
+  i=0; until grep -q '^machine exec' "$FAKE_FLY_DIR/calls" 2> /dev/null || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -s INT -- "-$lp"
+  i=0; until grep -q '^machine stop' "$FAKE_FLY_DIR/calls" 2> /dev/null || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  sleep 0.5; kill -s INT -- "-$lp"; wait "$lp"; RC=$?
+  [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of two)/state")" = stopped ] && grep -q 'up was interrupted. Its Machine is stopped' "$TMP/o5" ||
+    fail "a second Ctrl-C during the stop leaves the Machine running: exit $RC, $(cat "$TMP/o5")"
+  # finding 2: machine list fails once right after machine run: up lists again and records the Machine
+  fresh rm4; echo 1 > "$FAKE_FLY_DIR/fail_next.machine-list"; up_fly blip
+  [ "$RC" = 0 ] && grep -q '^machine=0123456789abcd$' "$HOME/.config/ade/computers/blip/fly" || fail "one failed listing after machine run fails up: exit $RC, $ERR"
+  # it fails every time: up says a Machine may be running and billed; list and stop ask Fly, and stop stops it
+  echo 99 > "$FAKE_FLY_DIR/fail_next.machine-list"; up_fly lost; rm -f "$FAKE_FLY_DIR/fail_next.machine-list"; app="$(app_of lost)"
+  [ "$RC" = 1 ] && printf '%s\n' "$ERR" | grep -q 'may be running and billed' && printf '%s\n' "$ERR" | grep -q 'ade-computer stop lost' ||
+    fail "up does not say a Machine it could not list may be running: exit $RC, $ERR"
+  ac list; printf '%s\n' "$OUT" | grep -Eq "^lost +started +fly:$REG " || fail "list trusts the record over Fly for a Machine it could not list: $OUT"
+  ac stop lost; [ "$RC" = 0 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$app/state")" = stopped ] || fail "stop does not stop a Machine up could not list: exit $RC, $ERR"
+  # finding 3: rm cannot list the Machines: nothing is deleted
+  fresh rm5; up_fly keep; app="$(app_of keep)"; echo 1 > "$FAKE_FLY_DIR/rc.machine-list"; : > "$FAKE_FLY_DIR/calls"; ac rm keep --yes; rm -f "$FAKE_FLY_DIR/rc.machine-list"
+  [ "$RC" = 1 ] && [ "$(ncalls destroy)" = 0 ] && [ -d "$FAKE_FLY_DIR/apps/$app" ] && [ -e "$HOME/.config/ade/computers/keep/fly" ] &&
+    printf '%s\n' "$ERR" | grep -q 'nothing deleted' || fail "rm deletes without listing the Machines: exit $RC, $(calls | grep destroy), $ERR"
+  # finding 5: the record cannot be written once the Machine exists: the Machine is stopped
+  fresh rm6; printf 'chmod 500 "%s"\n' "$HOME/.config/ade/computers/ro" > "$FAKE_FLY_DIR/then.machine-run"; up_fly ro
+  chmod 700 "$HOME/.config/ade/computers/ro"
+  [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of ro)/state")" = stopped ] && printf '%s\n' "$ERR" | grep -q 'Machine is stopped' ||
+    fail "a record that cannot be written leaves the Machine running: exit $RC, $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
