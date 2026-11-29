@@ -46,3 +46,30 @@ nothing is left.
 
 ## Out of scope
 Sprites. Orgo. Saved images on Fly. Starting or stopping on a schedule. `ade computer` in ade-cli.
+
+## Fix round (2026-11-29, after the adversarial review of 2026-11-22; risk high, one round)
+Each fix has a regression test in `tests/test_fly.sh` that fails on the reviewed driver (fdbfbf2).
+| Finding | Fix | Test |
+|---|---|---|
+| B1 `rm` trusted the record's app name | the record's app must be `ade-computer-<this name>-<6 hex>` (and no key twice); before deleting, every Machine in the app must carry `ade_computer=<name>` in its metadata, or nothing is deleted | `fly_hostile` (tampered `app=` refused by `rm`/`stop`; a Machine naming another computer refused) |
+| B2 a failed `up` left a billed Machine; a second `up` skipped the checks | every failure after the Machine exists (no-public-address, health, `machine run` non-zero with a Machine found, Ctrl-C/TERM/HUP) stops it, waits until stopped and says the volume still costs; `up` of a running or stopped computer runs the no-public-address check and the health wait again | `fly_stop_rm_and_leftovers`, `fly_no_public_address` (fake answers unhealthy, `machine run` fails after making one, `up` interrupted) |
+| N1 who can reach the desktop | each app on its own private network (`apps create --network=<app>`); `up` and the README say: the organisation's members and tokens, through `fly proxy`/`fly ssh`, with the password (VNC checks 8 characters) | `fly_asks_before_spending`, `fly_no_public_address`, `fly_docs` |
+| N2 `--image` from any registry | only `registry.fly.io/...` | `fly_hostile` |
+| N3 `up` of a stopped computer billed without asking | shows the price and asks; without a terminal refuses unless `--yes` | `fly_stop_rm_and_leftovers` |
+| N4 tunnel survived kill -9 | `fly proxy --watch-stdin` reading a pipe the launcher holds; the browser is started with that pipe closed | `fly_open_and_shell` |
+| N5 forwarder | restarted in a loop, part of the health check, at most 32 connections | `fly_password_not_in_argv` (start/health scripts), `fly_open_and_shell` |
+| N6 password grep was a text check | the contract's claim softened to what the test shows | `fly_password_not_in_argv` |
+| N7 same name as a Docker computer | refused when Docker has a container of that name | `fly_preflight` |
+| N8 one bad record broke `list` | the bad row is skipped with a message, the others listed, exit 1 | `fly_list` |
+| N9 `machine stop` unchecked; app made after a timeout lost; Depot; `--` | stop is polled until stopped; the app is recorded before it is made and `rm` finds it with `apps list`; the README says the build may go to Depot; the `--` before the image is checked in the calls | `fly_no_public_address`, `fly_stop_rm_and_leftovers`, `fly_hostile` |
+| (rebase) noVNC's Origin check from PC1's fix round would refuse the tunnel | the Machine sets `ADE_COMPUTER_ORIGINS` to `127.0.0.1`/`localhost` on ports 6180-6279 | `fly_password_not_in_argv` |
+
+Left, and why:
+- `up` of a running computer that fails its health check stops it: chosen so a broken Machine never keeps billing.
+- Two hubs in one organisation using the same computer name make different apps (random suffix) but `apps list`
+  fallback in `rm` matches only this record's app name; not otherwise guarded (needs an account to see if it matters).
+- A Machine Fly makes after `machine run` already failed and was not yet listed is not stopped; `up` says
+  `ade-computer rm <name>` deletes it too.
+- Needs the owner's account to confirm: `USER ade` honoured, file-secret mode, the JSON state field, `--` accepted,
+  amd64 image under 8 GB, websockify not also on IPv6 (bridge bind), `--network` with `fly proxy` on a custom private
+  network, Machine metadata appearing once per Machine in `fly machine list --json`.

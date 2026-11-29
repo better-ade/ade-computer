@@ -295,7 +295,9 @@ cmd_list() { local n s p port age t fly
   [ -z "$fly" ] || FLY_HEADER=1 fly_list_rows $fly; }
 # fly_list_rows <name>...: the Fly computers' rows (ADDRESS says where: fly:<region>; open makes the tunnel)
 fly_list_rows() { local n s r; [ -n "${FLY_HEADER:-}" ] || printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
-  fly_list "$@" | while IFS='	' read -r n s r; do printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "fly:$r" - - -; done; }
+  local rows rc; rows="$(fly_list "$@")"; rc=$?
+  [ -z "$rows" ] || printf '%s\n' "$rows" | while IFS='	' read -r n s r; do printf '%-20s %-9s %-24s %-14s %-24s %s\n' "$n" "$s" "fly:$r" - - -; done
+  return "$rc"; }
 
 need_computer() { need_name "${1:-}"; drv_ready; [ -n "$(drv_state "$1")" ] || die 4 "there is no computer $1 (ade-computer list)"; }
 # owned <name>: a computer this launcher made: its folder (the host-side record) is here and, when its container

@@ -83,6 +83,11 @@ fly_preflight() { T=fly_preflight; local f0="$FAILS" n
     [ "$RC" = 2 ] && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] || fail "the name '$n' is not refused in one line (exit $RC)"; done
   [ -z "$(calls)" ] || fail "fly was called for a refused organisation, region or name: $(calls | head -2)"
   [ ! -e "$HOME/.config/ade" ] || fail "a refused up left something in ~/.config/ade"
+  # N7: a name a computer on this machine already has (its config folder deleted) is refused for Fly
+  ac up web1 --image ade-computer:dev; rm -rf "$HOME/.config/ade/computers/web1"; : > "$FAKE_FLY_DIR/calls"
+  ac up web1 --on fly --yes
+  [ "$RC" = 2 ] && [ -z "$(made)" ] && printf '%s\n' "$ERR" | grep -q 'already a computer on this machine' || fail "a Docker computer's name is taken for Fly: exit $RC, $ERR"
+  rm -rf "$HOME/.config/ade"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_asks_before_spending() { T=fly_asks_before_spending; local f0="$FAILS"
@@ -93,6 +98,9 @@ fly_asks_before_spending() { T=fly_asks_before_spending; local f0="$FAILS"
   printf '%s\n' "$OUT" | grep -q 'the app      ade-computer-web-[0-9a-f]\{6\} (no public address' || fail "the plan does not name the app: $OUT"
   printf '%s\n' "$OUT" | grep -q 'a Machine    shared, 2 CPUs, 4096 MB' || fail "the plan does not give the Machine's size: $OUT"
   printf '%s\n' "$OUT" | grep -q 'a volume     ade_home, 10 GB' || fail "the plan does not give the volume's size"
+  # N1: up says who can reach the desktop
+  printf '%s\n' "$OUT" | grep -q "who reaches  its desktop: the members of $ORG and its tokens" && printf '%s\n' "$OUT" | grep -q 'no other app (its own private network), nothing public' ||
+    fail "the plan does not say who can reach the desktop: $OUT"
   printf '%s\n' "$OUT" | grep -q "in the organisation $ORG and the region iad:" || fail "the plan does not name the organisation and region"
   printf '%s\n' "$OUT" | grep -q 'about \$25.40 per 30 days while the Machine runs, and \$1.50/month for the volume' || fail "the price is not the page's (\$25.40, \$1.50): $OUT"
   printf '%s\n' "$OUT" | grep -q "Fly's prices, from its pricing page on 2026-11-22 (https://fly.io/docs/about/pricing/)" || fail "the price has no date and page"
@@ -116,15 +124,25 @@ fly_no_public_address() { T=fly_no_public_address; local f0="$FAILS" app
   [ "$RC" = 0 ] || { fail "up --on fly failed: $ERR"; return; }
   calls | grep -Eq -- 'ips allocate|(^| )(-p|--port)( |=)|--autostart|--autostop|services|http_service|--flycast|allocate-v' && fail "a command allocates an address or declares a service: $(calls | grep -E 'ips allocate|--port|-p |auto')"
   app="$(app_of web)"
-  calls | grep -q "^apps create --name=$app --org=$ORG \$" || fail "the app is not created as data in $ORG: $(calls | grep 'apps create')"
+  calls | grep -q "^apps create --name=$app --org=$ORG --network=$app \$" || fail "the app is not created as data in $ORG: $(calls | grep 'apps create')"
   calls | grep -q "^ips list --app=$app --json \$" || fail "up does not check that the app has no address"
   # an address is there after all: the Machine is stopped and up fails
   fresh pub2; echo '[{"Address": "2a09:8280:1::1", "Type": "v6"}]' > "$FAKE_FLY_DIR/ips"; up_fly web
   [ "$RC" = 1 ] && printf '%s\n' "$ERR" | grep -q 'has an IP address' || fail "an app with an address is not refused: exit $RC, $ERR"
   [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of web)/state")" = stopped ] || fail "the Machine of an app with an address is not stopped"
+  # N1: the app is on its own private network
+  fresh pub3; up_fly web; app="$(app_of web)"
+  calls | grep -q "^apps create --name=$app --org=$ORG --network=$app \$" || fail "the app is not on a private network of its own: $(calls | grep 'apps create')"
+  # B2: up again on a started computer checks the address and the health before it says it is up
+  echo '[{"Address": "2a09:8280:1::1"}]' > "$FAKE_FLY_DIR/ips"; : > "$FAKE_FLY_DIR/calls"; ac up web
+  [ "$RC" = 1 ] && calls | grep -q '^ips list' && [ "$(cat "$FAKE_FLY_DIR/apps/$app/state")" = stopped ] || fail "up of a running computer does not check for an address: exit $RC, $(calls)"
+  rm -f "$FAKE_FLY_DIR/ips"
+  # N9: a stop that does not take is not reported as done
+  fresh pub4; echo '[{"Address": "2a09:8280:1::1"}]' > "$FAKE_FLY_DIR/ips"; : > "$FAKE_FLY_DIR/stop_noop"; up_fly web
+  [ "$RC" = 1 ] && printf '%s\n' "$ERR" | grep -q 'could not stop' || fail "a stop that did not take is reported as done: $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
-fly_password_not_in_argv() { T=fly_password_not_in_argv; local f0="$FAILS" pw b64 app d f
+fly_password_not_in_argv() { T=fly_password_not_in_argv; local f0="$FAILS" pw b64 app d f u py ex o
   fresh pw; up_fly web; d="$HOME/.config/ade/computers/web"; app="$(app_of web)"
   [ -s "$d/password" ] || { fail "no password file"; return; }
   [ "$(mode "$d")" = 700 ] && [ "$(mode "$d/password")" = 600 ] && [ "$(mode "$d/fly")" = 600 ] || fail "the folder, password or record is not 700/600/600"
@@ -142,6 +160,18 @@ fly_password_not_in_argv() { T=fly_password_not_in_argv; local f0="$FAILS" pw b6
     fail "the Machine does not get the password as a file: $(calls | grep '^machine run' | cut -c1-300)"
   calls | grep -q 'ADE_COMPUTER_PASSWORD=' && fail "the password's value variable is given"
   grep -q 'unset ADE_COMPUTER_PW_B64' "$R/lib/ade-computer-fly.sh" || fail "the Machine's start does not drop the secret from its environment"
+  # N6: the start step drops the secret from the environment before it starts anything
+  ( here="$R/bin"; pwdir() { :; }; . "$R/lib/ade-computer-fly.sh"; printf '%s\n' "$FLY_START" ) > "$TMP/start"
+  u="$(grep -n 'unset ADE_COMPUTER_PW_B64' "$TMP/start" | cut -d: -f1)"; py="$(grep -n 'python3 -c' "$TMP/start" | head -1 | cut -d: -f1)"
+  ex="$(grep -n '^exec ' "$TMP/start" | cut -d: -f1)"
+  [ -n "$u" ] && [ -n "$py" ] && [ -n "$ex" ] && [ "$u" -lt "$py" ] && [ "$u" -lt "$ex" ] || fail "the secret is not dropped before the forwarder and the desktop start ($u $py $ex)"
+  bash -n "$TMP/start" || fail "the start step does not parse"
+  # noVNC takes a WebSocket only from the origins it is given: those of every port open may use on 127.0.0.1
+  calls | grep -q -- "^echo healthy 6180 6279 \$" || fail "the Machine's start is not given the tunnel's ports: $(calls | grep -A100 '^machine run' | grep -B1 -m1 '^[a-z]* [a-z]* --' | tail -c 80)"
+  o="$(bash -c "$(grep -E '^(o=""|export ADE_COMPUTER_ORIGINS)' "$TMP/start"); printf '%s' \"\$ADE_COMPUTER_ORIGINS\"" _ x y 6180 6279)"
+  for f in http://127.0.0.1:6180 http://localhost:6180 http://127.0.0.1:6279 http://localhost:6279; do
+    case " $o " in *" $f "*) ;; *) fail "the origins do not hold $f: ${o:0:80}" ;; esac; done
+  [ "$(printf '%s' "$o" | wc -w | tr -d ' ')" = 200 ] && printf '%s' "$o" | grep -Eq '^[A-Za-z0-9:/. -]+$' || fail "the origins are not 200 origins image/start.sh accepts"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_open_and_shell() { T=fly_open_and_shell; local f0="$FAILS" app p lp i
@@ -150,7 +180,7 @@ fly_open_and_shell() { T=fly_open_and_shell; local f0="$FAILS" app p lp i
   [ "$RC" = 0 ] || fail "open failed: $ERR"
   p="$(printf '%s\n' "$OUT" | sed -n 's|^http://127\.0\.0\.1:\([0-9]*\)/$|\1|p')"
   [ -n "$p" ] && [ "$p" -ge 6180 ] && [ "$p" -le 6279 ] || fail "open does not print a 127.0.0.1 address from 6180: $OUT"
-  calls | grep -q "^proxy --app=$app --bind-addr=127.0.0.1 --quiet -- $p:6080 \$" || fail "the tunnel is not bound to 127.0.0.1: $(calls | grep proxy)"
+  calls | grep -q "^proxy --app=$app --bind-addr=127.0.0.1 --quiet --watch-stdin -- $p:6080 \$" || fail "the tunnel is not bound to 127.0.0.1 and watching its standard input: $(calls | grep proxy)"
   printf '%s\n' "$OUT" | grep -q 'the tunnel to web is closed' || fail "open does not end with the tunnel"
   # a port in use is skipped
   python3 -I -c 'import socket, time
@@ -168,6 +198,21 @@ s = socket.socket(); s.bind(("127.0.0.1", 6180)); s.listen(1); time.sleep(20)' 2
   calls | grep -q "^ssh console --app=$app --machine=0123456789abcd --user=root --quiet --command=su -l ade \$" || fail "shell is not a login shell as ade: $(calls)"
   ac stop web; : > "$FAKE_FLY_DIR/calls"; ac open web
   [ "$RC" = 1 ] && [ "$(ncalls '^proxy')" = 0 ] || fail "open of a stopped Fly computer makes a tunnel"
+  # N4: the tunnel watches a pipe the launcher holds, so it ends even when the launcher is killed outright
+  ac up web --yes; rm -f "$FAKE_FLY_DIR/proxy.pid"; : > "$TMP/o3"
+  # (a browser it opens keeps running after it, and must not keep the tunnel open: the fake browser holds every
+  # descriptor it is given for 20 seconds)
+  mkdir -p "$TMP/browser"; printf '#!/bin/bash\nsleep 20 > /dev/null 2>&1 < /dev/null &\n' > "$TMP/browser/open"; chmod 755 "$TMP/browser/open"
+  cp "$TMP/browser/open" "$TMP/browser/xdg-open"
+  PATH="$TMP/browser:$PATH" DISPLAY=:99 ADE_COMPUTER_OPEN=1 ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_TEST=1 "$L" open web > "$TMP/o3" 2>&1 < /dev/null & lp=$!
+  i=0; until grep -q '^http://127' "$TMP/o3" || [ "$i" -gt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -KILL "$lp"; wait "$lp" 2> /dev/null; sleep 1
+  kill -0 "$(cat "$FAKE_FLY_DIR/proxy.pid" 2> /dev/null || echo 999999)" 2> /dev/null && fail "the tunnel outlives a killed launcher"
+  # N5: the health check is the image's and the private-network forwarder's, and the forwarder is restarted
+  calls | grep -q "^machine exec --app=$app -- 0123456789abcd /usr/local/bin/ade-computer-fly-health \$" || fail "the health check is not ade-computer-fly-health: $(calls | grep 'machine exec' | head -1)"
+  ( here="$R/bin"; pwdir() { :; }; . "$R/lib/ade-computer-fly.sh"; printf '%s\n%s\n%s\n' "$FLY_START" "$FLY_HEALTH" "$FLY_BRIDGE" ) > "$TMP/start"
+  grep -q 'while :; do' "$TMP/start" && grep -q 'fly-local-6pn' "$TMP/start" && grep -q 'ade-computer-health' "$TMP/start" && grep -q 'BoundedSemaphore' "$TMP/start" ||
+    fail "the forwarder is not restarted, limited and checked"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_list() { T=fly_list; local f0="$FAILS" pw
@@ -185,14 +230,18 @@ fly_list() { T=fly_list; local f0="$FAILS" pw
   # Docker not running: the Fly computers are still listed, with one line saying why the others are not
   : > "$FAKE_DOCKER_DIR/down"; ac list
   [ "$RC" = 0 ] && printf '%s\n' "$OUT" | grep -q '^web ' && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] || fail "with Docker down, list does not show the Fly computers: $RC $OUT $ERR"
+  # N8: one record that is not one is skipped with a line; the others are listed; list exits non-zero
+  printf 'app=--evil\n' >> "$HOME/.config/ade/computers/shop/fly"; : > "$FAKE_DOCKER_DIR/../dummy"; rm -f "$FAKE_DOCKER_DIR/down"; ac list
+  [ "$RC" = 1 ] && printf '%s\n' "$OUT" | grep -q '^web ' && printf '%s\n' "$OUT" | grep -q '^half ' && ! printf '%s\n' "$OUT" | grep -q '^shop ' &&
+    printf '%s\n' "$ERR" | grep -q 'shop' || fail "a bad record is not skipped with a line and a non-zero exit: $RC, $OUT, $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
-fly_stop_rm_and_leftovers() { T=fly_stop_rm_and_leftovers; local f0="$FAILS" app
+fly_stop_rm_and_leftovers() { T=fly_stop_rm_and_leftovers; local f0="$FAILS" app lp i
   fresh rm; up_fly web; app="$(app_of web)"
   ac stop web
   [ "$RC" = 0 ] && calls | grep -q "^machine stop --app=$app --timeout=20 -- 0123456789abcd \$" || fail "stop does not stop the Machine: $(calls | tail -2)"
   printf '%s\n' "$OUT" | grep -q 'home volume (10 GB) still costs money while it exists (\$1.50/month)' || fail "stop does not say the volume still costs money: $OUT"
-  : > "$FAKE_FLY_DIR/calls"; ac up web
+  : > "$FAKE_FLY_DIR/calls"; ac up web --yes
   [ "$RC" = 0 ] && calls | grep -q "^machine start --app=$app -- 0123456789abcd" && [ "$(ncalls '^machine run')" = 0 ] || fail "up on a stopped Fly computer does not start the same Machine: $(calls)"
   : > "$FAKE_FLY_DIR/calls"; ac rm web
   [ "$RC" = 2 ] && printf '%s\n' "$ERR" | grep -q -- '--yes' && [ "$(ncalls destroy)" = 0 ] || fail "rm without a terminal or --yes is not refused"
@@ -217,7 +266,33 @@ apps destroy --yes -- $app" ] || fail "rm does not delete exactly the Machine, t
 apps destroy --yes -- $app" ] || fail "rm of a half-made computer does not delete its volume and app: $(calls | grep destroy)"
   echo 1 > "$FAKE_FLY_DIR/rc.apps-create"; up_fly early; rm -f "$FAKE_FLY_DIR/rc.apps-create"
   : > "$FAKE_FLY_DIR/calls"; ac rm early --yes
-  [ "$RC" = 0 ] && [ "$(ncalls destroy)" = 0 ] && [ ! -e "$HOME/.config/ade/computers/early" ] || fail "a computer whose app was never made is not just forgotten"
+  [ "$RC" = 0 ] && [ "$(ncalls '^machine destroy\|^volumes destroy')" = 0 ] && calls | grep -q "^apps list --org=$ORG --quiet" && [ ! -e "$HOME/.config/ade/computers/early" ] ||
+    fail "a computer whose app was never made is not just forgotten: $RC $ERR"
+  # B2: a Machine that never turns healthy is stopped, and up says the volume still costs money
+  fresh rm2; echo 'unhealthy: noVNC does not answer' > "$FAKE_FLY_DIR/health"; up_fly sick
+  [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of sick)/state")" = stopped ] && printf '%s\n' "$ERR" | grep -q 'Machine is stopped.*volume still costs' ||
+    fail "an unhealthy Machine is left running: exit $RC, $ERR"
+  rm -f "$FAKE_FLY_DIR/health"
+  # B2: machine run fails after the Machine exists: stopped, recorded, removable
+  : > "$FAKE_FLY_DIR/fail_after.machine-run"; up_fly late; rm -f "$FAKE_FLY_DIR/fail_after.machine-run"; app="$(app_of late)"
+  [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$app/state")" = stopped ] && grep -q '^machine=0123456789abcd$' "$HOME/.config/ade/computers/late/fly" ||
+    fail "a Machine made by a failed machine run is left running or not recorded: exit $RC, $ERR"
+  # B2: up interrupted (TERM) while it waits for the health, once the Machine exists: the Machine is stopped
+  echo 'unhealthy: starting' > "$FAKE_FLY_DIR/health"; echo 1 > "$FAKE_FLY_DIR/exec_seconds"; : > "$FAKE_FLY_DIR/calls"
+  ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_TEST=1 "$L" up cut --on fly --yes > "$TMP/o4" 2>&1 < /dev/null & lp=$!
+  i=0; until grep -q '^machine exec' "$FAKE_FLY_DIR/calls" || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -TERM "$lp"; wait "$lp"; RC=$?; rm -f "$FAKE_FLY_DIR/health" "$FAKE_FLY_DIR/exec_seconds"
+  [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of cut)/state")" = stopped ] && grep -q 'up was interrupted. Its Machine is stopped; the volume still costs' "$TMP/o4" ||
+    fail "an interrupted up leaves its Machine running: exit $RC, $(cat "$TMP/o4")"
+  # N3: up of a stopped computer shows the running price and asks
+  : > "$FAKE_FLY_DIR/calls"; ac up late
+  [ "$RC" = 2 ] && [ "$(ncalls '^machine start')" = 0 ] && printf '%s\n' "$OUT" | grep -q 'about \$26.38 per 30 days while it runs' || fail "up of a stopped computer does not show the price and refuse without --yes: $RC $OUT $ERR"
+  at no up late; [ "$(ncalls '^machine start')" = 0 ] || fail "a no started it"
+  at yes up late; [ "$RC" = 0 ] && [ "$(ncalls '^machine start')" = 1 ] && calls | grep -q '^ips list' || fail "a yes does not start it with the checks: $RC $OUT"
+  # N9: an app whose create timed out (made after all) is removed; one never made is forgotten
+  : > "$FAKE_FLY_DIR/fail_after.apps-create"; up_fly slow; rm -f "$FAKE_FLY_DIR/fail_after.apps-create"; app="$(app_of slow)"
+  [ "$RC" = 1 ] && [ -d "$FAKE_FLY_DIR/apps/$app" ] || fail "the fake did not make the app"
+  ac rm slow --yes; [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] || fail "an app made by a create that failed is not removed: $RC $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
@@ -235,12 +310,26 @@ fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
   [ -z "$(calls)" ] || fail "fly was called for a refused value: $(calls | head -3)"
   # a record changed by hand cannot hand fly an option
   up_fly web; f="$HOME/.config/ade/computers/web/fly"
-  for v in "app=--org=evil" "app=ade-computer-WEB-abcdef" "machine=-x" "region=$(printf 'am\033')" "volume=vol_x --yes" "bogus=1"; do
+  for v in "app=--org=evil" "app=ade-computer-WEB-abcdef" "app=ade-computer-other-abcdef" "machine=-x" "region=$(printf 'am\033')" "volume=vol_x --yes" "bogus=1" "region=fra"; do
     up_fly web; cp "$f" "$TMP/rec"; printf '%s\n' "$v" >> "$f"
     : > "$FAKE_FLY_DIR/calls"; ac stop web
-    [ "$RC" = 1 ] && [ -z "$(calls)" ] || fail "a record line '$v' is not refused before fly: exit $RC, $(calls | head -1)"
+    [ "$RC" = 1 ] && [ -z "$(calls)" ] || fail "a record line '$v' is not refused by stop before fly: exit $RC, $(calls | head -1)"
+    : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+    [ "$RC" = 1 ] && [ -z "$(calls)" ] || fail "a record line '$v' is not refused by rm before fly: exit $RC, $(calls | head -1)"
     cp "$TMP/rec" "$f"; done
   calls | grep -Eq ' --app=[^a]| --org=evil' && fail "a hostile value reached fly"
+  # B1: rm deletes only this computer's own app, and only Machines whose metadata name it
+  up_fly other; cp "$f" "$TMP/rec"; sed -i.bak "s/^app=.*/app=$(app_of other)/" "$f"; rm -f "$f.bak"
+  : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+  [ "$RC" = 1 ] && [ "$(ncalls destroy)" = 0 ] || fail "rm deletes another computer's app named in a changed record: exit $RC, $(calls | grep destroy)"
+  cp "$TMP/rec" "$f"; printf 'ade_computer=other\n' > "$FAKE_FLY_DIR/apps/$(app_of web)/meta"; : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+  [ "$RC" = 1 ] && [ "$(ncalls destroy)" = 0 ] && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] || fail "rm deletes a Machine whose metadata names another computer: exit $RC, $(calls | grep destroy)"
+  printf 'ade_computer=web\n' > "$FAKE_FLY_DIR/apps/$(app_of web)/meta"
+  # N2: on Fly, --image is an image in Fly's registry, after --
+  for v in ade-computer:dev ghcr.io/better-ade/ade-computer:0.1.0 registry.fly.io registry.fly.io/; do
+    : > "$FAKE_FLY_DIR/calls"; ac up img --on fly --yes --image "$v"; [ "$RC" = 2 ] && [ -z "$(made)" ] || fail "--image $v is not refused on Fly"; done
+  ac up img --on fly --yes --image registry.fly.io/ade-computer-base:v1
+  calls | grep '^machine run' | grep -q -- ' -- registry.fly.io/ade-computer-base:v1 /bin/bash -c ' || fail "--image is not passed after --: $(calls | grep '^machine run' | cut -c1-200)"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R/README.md"

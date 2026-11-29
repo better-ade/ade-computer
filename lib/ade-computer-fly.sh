@@ -25,7 +25,7 @@ FLY_RE_REGION='^[a-z]{3}$'
 FLY_RE_APP='^ade-computer-[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?-[0-9a-f]{6}$'
 FLY_RE_MACHINE='^[0-9a-f]{8,20}$'
 FLY_RE_VOLUME='^vol_[a-z0-9]{4,40}$'
-FLY_RE_IMAGE='^[a-z0-9][a-z0-9._/:@-]{0,254}$'
+FLY_RE_IMAGE='^registry\.fly\.io/[a-z0-9][a-z0-9._/:@-]{0,237}$'
 fly_valid() { printf '%s' "$2" | LC_ALL=C grep -Eq -- "$1" && [ "$(printf '%s' "$2" | wc -l | tr -d ' ')" = 0 ] &&
   [ "$(printf '%s' "$2" | LC_ALL=C tr -d '\040-\176' | wc -c | tr -d ' ')" = 0 ]; }
 fly_name_ok() { fly_valid "$FLY_RE_NAME" "$1" && case "$1" in *--*) false ;; *) true ;; esac; }
@@ -39,11 +39,14 @@ fly_key_re() { case "$1" in
     kind) echo '^(shared|performance)$' ;; home) echo '^[0-9]{1,3}$' ;; driver) echo '^fly$' ;; *) return 1 ;; esac; }
 # fly_check <name>: every line of the record is a known key with a value of its pattern, or the launcher stops here
 # (a changed record cannot hand fly an option); every command on a Fly computer checks it first
-fly_check() { local f k v re line; f="$(fly_rec "$1")"
+fly_check() { local f k v re line seen=" "; f="$(fly_rec "$1")"
   [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "$(pwdir "$1")" ] || die 1 "$f is not a plain file; it is left as it is"
+  fly_name_ok "$1" || die 1 "$f: '$1' is not a Fly computer's name; it is left as it is"
   while IFS= read -r line || [ -n "$line" ]; do
     k="${line%%=*}"; v="${line#*=}"
     case "$line" in *=*) ;; *) die 1 "$f has a line that is not key=value; it is left as it is (remove what it names in Fly's dashboard, then the folder)" ;; esac
+    case "$seen" in *" $k "*) die 1 "$f has $k twice; it is left as it is (remove what it names in Fly's dashboard, then the folder)" ;; esac; seen="$seen$k "
+    [ "$k" != app ] || fly_valid "^ade-computer-$1-[0-9a-f]{6}\$" "$v" || die 1 "$f names the app '$v', which is not $1's (ade-computer-$1-<6 hex>); it is left as it is"
     [ -z "$v" ] && [ "$k" = made ] && continue
     re="$(fly_key_re "$k")" && fly_valid "$re" "$v" || die 1 "$f has a $k that is not one; it is left as it is (remove what it names in Fly's dashboard, then the folder)"
   done < "$f"
@@ -82,17 +85,31 @@ fly_price_lines() { local d p; d="$(awk '$1 == "date" { print $2; exit }' "$FLY_
   echo "  check Fly's pricing page for today's price: $p"; }
 
 # --- the Machine's own start: hands the password file and the home to ade, forwards noVNC to the private network --
-# (run by bash -c in the Machine; $1 is FLY_BRIDGE. Fly may run it as root or as the image's USER ade.)
+# (run by bash -c in the Machine; $1 is FLY_BRIDGE, $2 FLY_HEALTH, $3 and $4 the first and last port `open` may use on
+# 127.0.0.1. Fly may run it as root or as the image's USER ade.) noVNC takes a WebSocket only from an Origin it is
+# given (ADE_COMPUTER_ORIGINS): here those of the tunnel's ports, http://127.0.0.1:<port> and http://localhost:<port>.
+# The secret is dropped from this shell's environment before anything is started from it (Fly documents the file
+# only; if it is also in the environment Fly gives the Machine's first process, that stays readable by root there).
 FLY_START='set -u
+unset ADE_COMPUTER_PW_B64
 P=/run/ade-computer/password; S=""; R=""
 if [ "$(id -u)" = 0 ]; then R="setpriv --reuid=1000 --regid=1000 --init-groups"; else S="sudo -n"; fi
 $S chown 1000:1000 /home/ade "$P" && $S chmod 0400 "$P" || { echo "ade-computer: cannot give the password file and the home to ade" >&2; exit 2; }
+printf "%s\n" "$2" | $S tee /usr/local/bin/ade-computer-fly-health > /dev/null && $S chmod 0755 /usr/local/bin/ade-computer-fly-health || exit 2
 [ -e /home/ade/.bashrc ] || $R cp -Rn /etc/skel/. /home/ade/
-unset ADE_COMPUTER_PW_B64
-$R python3 -c "$1" > /tmp/ade-computer-6pn.log 2>&1 &
+o=""; p="$3"; while [ "$p" -le "$4" ]; do o="$o http://127.0.0.1:$p http://localhost:$p"; p=$((p + 1)); done
+export ADE_COMPUTER_ORIGINS="${o# }"
+( while :; do $R python3 -c "$1"; sleep 2; done ) > /tmp/ade-computer-6pn.log 2>&1 &
 exec $R /usr/local/bin/ade-computer-start'
+# the health on Fly: the image's own, and the private-network forwarder answering
+FLY_HEALTH='#!/bin/bash
+out="$(/usr/local/bin/ade-computer-health)" || { echo "$out"; exit 1; }
+python3 -c "import socket; socket.create_connection((\"fly-local-6pn\", 6080), 3).close()" 2> /dev/null ||
+  { echo "unhealthy: the private-network forwarder (fly-local-6pn:6080) does not answer"; exit 1; }
+echo healthy'
 # noVNC listens on IPv4 only; fly proxy arrives on the Machine's private (6PN) address: fly-local-6pn:6080 -> 127.0.0.1:6080
 FLY_BRIDGE='import socket, threading
+slots = threading.BoundedSemaphore(32)
 a = socket.getaddrinfo("fly-local-6pn", 6080, socket.AF_INET6, socket.SOCK_STREAM)[0][4]
 s = socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(a); s.listen(16)
 def pipe(x, y):
@@ -106,11 +123,15 @@ def pipe(x, y):
         try: z.shutdown(socket.SHUT_RDWR)
         except OSError: pass
 def serve(c):
-    try: u = socket.create_connection(("127.0.0.1", 6080))
-    except OSError: c.close(); return
-    threading.Thread(target=pipe, args=(c, u), daemon=True).start(); pipe(u, c)
+    try:
+        try: u = socket.create_connection(("127.0.0.1", 6080))
+        except OSError: c.close(); return
+        t = threading.Thread(target=pipe, args=(c, u), daemon=True); t.start(); pipe(u, c); t.join()
+    finally: slots.release()
 while True:
-    c, _ = s.accept(); threading.Thread(target=serve, args=(c,), daemon=True).start()'
+    c, _ = s.accept()
+    if not slots.acquire(blocking=False): c.close(); continue
+    threading.Thread(target=serve, args=(c,), daemon=True).start()'
 
 # --- questions: only a person at the terminal answers; no setting stands in for them ------------------------------
 fly_has_tty() { { : < /dev/tty; } 2> /dev/null; }
@@ -125,33 +146,55 @@ fly_state() { local app s; app="$(fly_get "$1" app)"
   s="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"state": *"[a-z_]{1,20}"' | head -1 | sed 's/.*"\([a-z_]*\)"$/\1/')"
   echo "${s:-unknown}"; }
 fly_healthy() { local app id out; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
-  out="$("$FLY_CMD" machine exec --app="$app" -- "$id" /usr/local/bin/ade-computer-health < /dev/null 2> /dev/null)"
+  out="$("$FLY_CMD" machine exec --app="$app" -- "$id" /usr/local/bin/ade-computer-fly-health < /dev/null 2> /dev/null)"
   printf '%s\n' "$out" | tr -d '\r' | grep -Eqx '[[:space:]]*healthy[[:space:]]*'; }
 fly_wait_healthy() { local i=0 s
   while [ "$i" -lt 120 ]; do
     fly_healthy "$1" && return 0
     s="$(fly_state "$1")"
-    case "$s" in stopped|failed|destroyed|suspended) die 1 "$1 stopped while starting ($s); fly logs --app=$(fly_get "$1" app) says why" ;; esac
+    case "$s" in stopped|failed|destroyed|suspended) fly_fail_stop "$1" "$1 stopped while starting ($s); fly logs --app=$(fly_get "$1" app) says why" ;; esac
     sleep "$FLY_POLL"; i=$((i + 1)); done
-  die 1 "$1 did not turn healthy in 10 minutes; ade-computer list shows it, fly logs --app=$(fly_get "$1" app) says why"; }
+  fly_fail_stop "$1" "$1 did not turn healthy in 10 minutes; fly logs --app=$(fly_get "$1" app) says why"; }
+
+# fly_machine_stop <name>: stop its Machine and see that it is stopped (0), or say it may still run (1)
+fly_machine_stop() { local app id i=0 s; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
+  [ -n "$id" ] || return 0
+  "$FLY_CMD" machine stop --app="$app" --timeout=20 -- "$id" < /dev/null > /dev/null 2>&1
+  while [ "$i" -lt 12 ]; do s="$(fly_state "$1")"
+    case "$s" in stopped|suspended|destroyed) return 0 ;; esac
+    sleep "$FLY_POLL"; i=$((i + 1)); done
+  return 1; }
+# fly_fail_stop <name> <why>: up failed after the Machine was made: stop it, say what still costs, exit 1
+fly_fail_stop() { local gb; gb="$(fly_get "$1" home)"
+  if fly_machine_stop "$1"; then
+    die 1 "$2. Its Machine is stopped; the volume still costs money (\$$(fly_vol_monthly "${gb:-0}")/month) while it exists: ade-computer rm $1 removes it"
+  else
+    die 1 "$2. fly could not stop its Machine, which may still be running and billed: fly machine stop --app=$(fly_get "$1" app) $(fly_get "$1" machine), or ade-computer rm $1"; fi; }
 
 # fly_no_public <name>: the app has no address at all, or its Machine is stopped and up fails
 fly_no_public() { local app id out; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
-  out="$("$FLY_CMD" ips list --app="$app" --json < /dev/null 2> /dev/null)" || {
-    [ -z "$id" ] || "$FLY_CMD" machine stop --app="$app" -- "$id" < /dev/null > /dev/null 2>&1
-    die 1 "cannot check that $app has no public address (fly ips list failed); its Machine is stopped: ade-computer rm $1 removes it"; }
+  out="$("$FLY_CMD" ips list --app="$app" --json < /dev/null 2> /dev/null)" ||
+    fly_fail_stop "$1" "cannot check that $app has no public address (fly ips list failed)"
   case "$(printf '%s' "$out" | tr -d ' \t\r\n')" in
     ""|"[]"|null) return 0 ;; esac
-  [ -z "$id" ] || "$FLY_CMD" machine stop --app="$app" -- "$id" < /dev/null > /dev/null 2>&1
-  die 1 "$app has an IP address (fly ips list --app=$app); its Machine is stopped. Release the address (fly ips release) or ade-computer rm $1"; }
+  fly_fail_stop "$1" "$app has an IP address (fly ips list --app=$app; release it with fly ips release)"; }
 
-fly_half() { die 1 "$2; $1 is half made: ade-computer list shows it, ade-computer rm $1 removes what was made"; }
+fly_half() { local v=""; ! fly_made "$1" volume || v=" (its volume costs money while it exists)"
+  die 1 "$2; $1 is half made$v: ade-computer list shows it, ade-computer rm $1 removes what was made"; }
+# fly_guard <name>: from here until up ends, an interrupt (Ctrl-C, TERM, a closed terminal) stops the Machine as any
+# other failure does, once fly has made it; fly_unguard ends that
+fly_guard() { FLY_UP_NAME="$1"; trap 'fly_interrupted "$FLY_UP_NAME"' INT TERM HUP; }
+fly_unguard() { trap - INT TERM HUP; }
+fly_interrupted() { local id; fly_unguard; id="$(fly_machine_ids "$(fly_get "$1" app)" | head -1)"
+  [ -z "$id" ] || { fly_set "$1" machine "$id"; fly_mark "$1" machine; }
+  fly_made "$1" machine || fly_half "$1" "up was interrupted before the Machine was made"
+  fly_fail_stop "$1" "up was interrupted"; }
 
 # --- up -----------------------------------------------------------------------------------------------------------
 # fly_up <name> <cpus> <memory as given> <image or ""> <cpu kind> <home GB> <yes 0|1> <other options 0|1>
 fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc
   fly_name_ok "$n" || die 2 "--on fly: a Fly computer's name is 1 to 31 of a-z, 0-9 and -, not ending in - and without --: '$n' is not"
-  [ -f "$(fly_rec "$n")" ] && { fly_up_again "$n" "$opts"; return; }
+  [ -f "$(fly_rec "$n")" ] && { fly_up_again "$n" "$opts" "$yes"; return; }
   fly_valid '^(shared|performance)$' "$kind" || die 2 "--cpu-kind: shared or performance, not '$kind'"
   fly_valid '^(1|2|4|6|8|10|12|14|16)$' "$cpus" || die 2 "--cpus on Fly: 1, 2, 4, 6, 8 (and 10 to 16 for performance), not '$cpus'"
   [ "$kind" = performance ] || [ "$cpus" -le 8 ] || die 2 "--cpus on Fly: shared CPUs go up to 8, not '$cpus'"
@@ -161,13 +204,16 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   if [ "$kind" = shared ]; then [ "$mb" -ge $((cpus * 256)) ] && [ "$mb" -le $((cpus * 2048)) ] || die 2 "--memory on Fly: $cpus shared CPUs take $((cpus * 256))m to $((cpus * 2048))m, not '$mem'"
   else [ "$mb" -ge $((cpus * 2048)) ] && [ "$mb" -le $((cpus * 8192)) ] || die 2 "--memory on Fly: $cpus performance CPUs take $((cpus * 2048))m to $((cpus * 8192))m, not '$mem'"; fi
   fly_valid '^[1-9][0-9]{0,2}$' "$gb" && [ "$gb" -le 500 ] || die 2 "--home-size: the home volume's size in GB, 1 to 500, not '$gb'"
-  [ -z "$img" ] || fly_valid "$FLY_RE_IMAGE" "$img" || die 2 "--image: '$img' is not an image reference"
+  [ -z "$img" ] || fly_valid "$FLY_RE_IMAGE" "$img" || die 2 "--image on Fly: an image in Fly's registry, registry.fly.io/<an app of your organisation>:<tag>, not '$img'"
   org="${ADE_COMPUTER_FLY_ORG:-}"; region="${ADE_COMPUTER_FLY_REGION:-}"
   [ -n "$org" ] || die 2 "--on fly: name your Fly.io organisation once: export ADE_COMPUTER_FLY_ORG=<its slug> (fly orgs list shows it)"
   fly_valid "$FLY_RE_ORG" "$org" || die 2 "ADE_COMPUTER_FLY_ORG: an organisation slug is 1 to 63 of a-z, 0-9 and -, not '$org'"
   [ -n "$region" ] || die 2 "--on fly: name its region once: export ADE_COMPUTER_FLY_REGION=<three letters, such as ams> (fly platform regions lists them)"
   fly_valid "$FLY_RE_REGION" "$region" || die 2 "ADE_COMPUTER_FLY_REGION: a region is three letters a-z, such as ams, not '$region'"
   [ ! -e "$(pwdir "$n")" ] || die 2 "$n is already a computer on this machine (ade-computer list); use another name for Fly"
+  # a Docker computer of that name whose folder was removed (only asked when Docker answers here)
+  if command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; then
+    [ -z "$(drv_state "$n")" ] && ! drv_home_exists "$n" || die 2 "$n is already a computer on this machine (its container or home volume is there); use another name for Fly"; fi
   fly_ready
   app="ade-computer-$n-$(head -c 1024 /dev/urandom | LC_ALL=C tr -dc 'a-f0-9' | head -c 6)"
   fly_valid "$FLY_RE_APP" "$app" || die 1 "cannot make an app name for $n"
@@ -176,6 +222,8 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   echo "  the app      $app (no public address: no IP, no public service)"
   echo "  a Machine    $kind, $cpus CPUs, $mb MB, from $([ -n "$img" ] && echo "$img" || echo "this repo's image/, built by Fly's builder")"
   echo "  a volume     $FLY_VOLUME, $gb GB, the home at /home/ade"
+  echo "  who reaches  its desktop: the members of $org and its tokens (fly proxy, fly ssh), with the desktop password, of"
+  echo "               which VNC checks only the first 8 characters; no other app (its own private network), nothing public"
   echo "  it costs     about \$$price per 30 days while the Machine runs, and \$$(fly_vol_monthly "$gb")/month for the volume while it exists (running or stopped)"
   fly_price_lines "$region"
   if [ "$yes" = 0 ]; then
@@ -186,8 +234,9 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   make_password "$n"; chmod 600 "$(pwdir "$n")/password"
   fly_set "$n" driver fly; fly_set "$n" app "$app"; fly_set "$n" org "$org"; fly_set "$n" region "$region"
   fly_set "$n" cpus "$cpus"; fly_set "$n" memory "$mb"; fly_set "$n" kind "$kind"; fly_set "$n" home "$gb"; fly_set "$n" made ""
-  "$FLY_CMD" apps create --name="$app" --org="$org" < /dev/null > /dev/null || fly_half "$n" "fly could not create the app $app"
+  # marked first: a create that fails late (a timeout) may still have made the app; rm finds out
   fly_mark "$n" app
+  "$FLY_CMD" apps create --name="$app" --org="$org" --network="$app" < /dev/null > /dev/null || fly_half "$n" "fly could not create the app $app"
   # the password: base64 on standard input (printf is bash's own: no process has it in its arguments)
   { printf '%s=' "$FLY_SECRET"; base64 < "$(pwdir "$n")/password" | tr -d '\n'; printf '\n'; } |
     "$FLY_CMD" secrets import --stage --app="$app" > /dev/null || fly_half "$n" "fly could not store the desktop password as a secret of $app"
@@ -198,45 +247,61 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   [ -n "$vol" ] || fly_half "$n" "fly made no volume id known"
   fly_set "$n" volume "$vol"; fly_mark "$n" volume
   say "making the Machine$([ -n "$img" ] || echo "; Fly's builder builds the image first (the first time takes a while)")"
+  fly_guard "$n"
   a=(machine run --app="$app" --region="$region" --name="$app" --vm-cpu-kind="$kind" --vm-cpus="$cpus" --vm-memory="$mb"
     --volume="$FLY_VOLUME:/home/ade" --file-secret="$FLY_PW=$FLY_SECRET" --env="ADE_COMPUTER_PASSWORD_FILE=$FLY_PW"
     --restart=on-failure --metadata="ade_computer=$n")
-  if [ -n "$img" ]; then "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" < /dev/null > /dev/null
-  else ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" < /dev/null > /dev/null ); fi
+  if [ -n "$img" ]; then "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null
+  else ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null ); fi
   rc=$?
   id="$(fly_machine_ids "$app" | head -1)"
   [ -z "$id" ] || { fly_set "$n" machine "$id"; fly_mark "$n" machine; }
-  [ "$rc" = 0 ] && [ -n "$id" ] || fly_half "$n" "fly could not make the Machine"
+  [ -n "$id" ] || fly_half "$n" "fly could not make the Machine (if Fly made one after all, ade-computer rm $n deletes it too)"
+  [ "$rc" = 0 ] || fly_fail_stop "$n" "fly machine run failed after making the Machine $id"
   fly_no_public "$n"
-  fly_wait_healthy "$n"
+  fly_wait_healthy "$n"; fly_unguard
   say "$n is up on Fly.io ($app, $region); ade-computer open $n opens its desktop through a tunnel on 127.0.0.1"
   echo "  password: $(pwdir "$n")/password (type it in the desktop's password box)"; }
 
-fly_up_again() { local n="$1" s app; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"
+# fly_up_again <name> <options given 0|1> <yes 0|1>: a computer already on Fly
+fly_up_again() { local n="$1" s app region; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; region="$(fly_get "$n" region)"
   s="$(fly_state "$n")"
   case "$s" in
     half-made) die 1 "$n is half made on Fly.io; ade-computer rm $n removes what was made, then up it again" ;;
-    started) [ "$2" = 0 ] || say "$n is already running on Fly.io; its options stay as they are"
-      say "$n is up on Fly.io ($app); ade-computer open $n opens its desktop through a tunnel on 127.0.0.1"; return 0 ;;
-    stopped|suspended) say "starting $n on Fly.io (its home is kept; it costs money again while it runs)"
-      "$FLY_CMD" machine start --app="$app" -- "$(fly_get "$n" machine)" < /dev/null > /dev/null || die 1 "fly could not start $n"
-      fly_no_public "$n"; fly_wait_healthy "$n"; say "$n is up on Fly.io ($app)"; return 0 ;;
+    started) [ "$2" = 0 ] || say "$n is already running on Fly.io; its options stay as they are" ;;
+    stopped|suspended)
+      say "up $n starts its Machine on Fly.io again ($app, $region): about \$$(fly_monthly "$(fly_get "$n" kind)" "$(fly_get "$n" cpus)" "$(fly_get "$n" memory)" "$region") per 30 days while it runs"
+      fly_price_lines "$region"
+      if [ "$3" = 0 ]; then
+        fly_has_tty || die 2 "up asks before it starts a stopped Fly computer (which costs money while it runs) and there is no terminal to ask at; add --yes"
+        fly_ask "Start it? Type yes:" || { say "nothing started"; return 0; }
+      else say "starting it (--yes)"; fi
+      fly_guard "$n"
+      "$FLY_CMD" machine start --app="$app" -- "$(fly_get "$n" machine)" < /dev/null > /dev/null || fly_fail_stop "$n" "fly could not start $n" ;;
     *) die 1 "$n on Fly.io is $s; fly machine list --app=$app shows it" ;;
-  esac; }
+  esac
+  fly_no_public "$n"; fly_wait_healthy "$n"; fly_unguard
+  say "$n is up on Fly.io ($app); ade-computer open $n opens its desktop through a tunnel on 127.0.0.1"; }
 
 # --- list: name <TAB> state <TAB> region, one line per Fly computer ------------------------------------------------
-fly_list() { local n; for n in "$@"; do fly_check "$n"; printf '%s\t%s\t%s\n' "$n" "$(fly_state "$n")" "$(fly_get "$n" region)"; done; }
+# a record that is not one is skipped with its line on stderr; fly_list then returns 1
+fly_list() { local n bad=0; for n in "$@"; do
+    if ( fly_check "$n" ); then printf '%s\t%s\t%s\n' "$n" "$(fly_state "$n")" "$(fly_get "$n" region)"; else bad=1; fi; done
+  return "$bad"; }
 
 # --- open: a tunnel on 127.0.0.1, until Ctrl-C ----------------------------------------------------------------------
-fly_tunnel_end() { [ -z "$FLY_TUNNEL" ] || { kill "$FLY_TUNNEL" 2> /dev/null; wait "$FLY_TUNNEL" 2> /dev/null; FLY_TUNNEL=""; }; }
-fly_open() { local n="$1" app s p i=0 a log
+fly_tunnel_end() { exec 7>&- 2> /dev/null; [ -z "$FLY_TUNNEL" ] || { kill "$FLY_TUNNEL" 2> /dev/null; wait "$FLY_TUNNEL" 2> /dev/null; FLY_TUNNEL=""; }; }
+fly_open() { local n="$1" app s p i=0 a log fifo
   fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; s="$(fly_state "$n")"
   [ "$s" = started ] || die 1 "$n is not running on Fly.io ($s); ade-computer up $n starts it"
   p=$FLY_TUNNEL_FIRST; while [ "$p" -le "$FLY_TUNNEL_LAST" ] && port_busy "$p"; do p=$((p + 1)); done
   [ "$p" -le "$FLY_TUNNEL_LAST" ] || die 1 "no free port on 127.0.0.1 from $FLY_TUNNEL_FIRST to $FLY_TUNNEL_LAST"
-  log="$(pwdir "$n")/tunnel.log"
+  log="$(pwdir "$n")/tunnel.log"; fifo="$(pwdir "$n")/tunnel.pipe"
+  rm -f "$fifo"; ( umask 077; mkfifo "$fifo" ) || die 1 "cannot make $fifo"
   trap fly_tunnel_end EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
-  "$FLY_CMD" proxy --app="$app" --bind-addr=127.0.0.1 --quiet -- "$p:6080" < /dev/null > "$log" 2>&1 & FLY_TUNNEL=$!
+  # --watch-stdin: the tunnel ends when its standard input closes, that is when this launcher ends, however it ends
+  "$FLY_CMD" proxy --app="$app" --bind-addr=127.0.0.1 --quiet --watch-stdin -- "$p:6080" < "$fifo" > "$log" 2>&1 & FLY_TUNNEL=$!
+  exec 7> "$fifo"; rm -f "$fifo"
   until port_busy "$p"; do
     kill -0 "$FLY_TUNNEL" 2> /dev/null || { FLY_TUNNEL=""; die 1 "the tunnel to $n did not open: $(tail -3 "$log" | tr '\n' ' ')"; }
     i=$((i + 1)); [ "$i" -lt 300 ] || die 1 "the tunnel to $n did not open in 30 seconds"
@@ -244,7 +309,7 @@ fly_open() { local n="$1" app s p i=0 a log
   a="http://127.0.0.1:$p/"
   echo "$a"; echo "  password: $(pwdir "$n")/password"
   say "the tunnel to $n is open on 127.0.0.1 only, until you press Ctrl-C"
-  open_browser "$a"
+  (exec 7>&-; open_browser "$a")
   wait "$FLY_TUNNEL"; FLY_TUNNEL=""
   say "the tunnel to $n is closed"; }
 
@@ -258,7 +323,7 @@ fly_shell() { local n="$1" app s a; fly_check "$n"; fly_ready; app="$(fly_get "$
 # --- stop ---------------------------------------------------------------------------------------------------------
 fly_stop() { local n="$1" app gb; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; gb="$(fly_get "$n" home)"
   fly_made "$n" machine || die 1 "$n is half made on Fly.io; there is no Machine to stop (ade-computer rm $n removes what was made)"
-  "$FLY_CMD" machine stop --app="$app" --timeout=20 -- "$(fly_get "$n" machine)" < /dev/null > /dev/null || die 1 "fly could not stop $n"
+  fly_machine_stop "$n" || die 1 "fly could not stop $n; it may still be running and billed (fly machine list --app=$app)"
   say "$n is stopped on Fly.io; its home volume (${gb:-?} GB) still costs money while it exists (\$$(fly_vol_monthly "${gb:-0}")/month), and so does the stopped Machine's root filesystem (\$$(fly_price_field rate rootfs_gb_month)/GB/month); ade-computer rm $n deletes them, ade-computer up $n starts it again"; }
 
 # --- rm: names everything, asks, deletes exactly those --------------------------------------------------------------
@@ -273,6 +338,15 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
     rm -rf "$(pwdir "$n")"; say "nothing of $n was made at Fly.io; its local record is removed"; return 0; fi
   fly_ready
   ids="$(fly_machine_ids "$app")"; vols="$(fly_volume_ids "$app")"
+  # each Machine in the app must name this computer in its metadata (ade_computer=<name>), or nothing is deleted
+  if [ -n "$ids" ]; then
+    local json want have other
+    json="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null)" || die 1 "fly could not list $app's Machines; nothing deleted"
+    want="$(printf '%s\n' $ids | grep -c .)"
+    have="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo "\"ade_computer\": *\"$n\"" | grep -c .)"
+    other="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo '"ade_computer": *"[^"]*"' | LC_ALL=C grep -Evc "\"ade_computer\": *\"$n\"")"
+    [ "$have" = "$want" ] && [ "$other" = 0 ] || die 1 "the Machines of $app do not all name $n in their metadata (ade_computer=$n); nothing deleted (check it in Fly's dashboard)"
+  fi
   [ -n "$ids" ] || ! fly_made "$n" machine || ids="$(fly_get "$n" machine)"
   [ -n "$vols" ] || ! fly_made "$n" volume || vols="$(fly_get "$n" volume)"
   what="Remove the Fly computer $n? This deletes, at Fly.io:"
@@ -285,6 +359,11 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
   else say "$what (--yes)"; fi
   for i in $ids; do "$FLY_CMD" machine destroy --app="$app" --force -- "$i" < /dev/null > /dev/null || die 1 "fly could not delete the Machine $i; nothing after it was deleted (ade-computer rm $n again)"; done
   for i in $vols; do "$FLY_CMD" volumes destroy --app="$app" --yes -- "$i" < /dev/null > /dev/null || die 1 "fly could not delete the volume $i; the app $app is kept (ade-computer rm $n again)"; done
-  "$FLY_CMD" apps destroy --yes -- "$app" < /dev/null > /dev/null || die 1 "fly could not delete the app $app (ade-computer rm $n again, or Fly's dashboard)"
+  if ! "$FLY_CMD" apps destroy --yes -- "$app" < /dev/null > /dev/null; then
+    # an app whose create failed may never have been made: forgotten only when the organisation's list lacks it
+    "$FLY_CMD" apps list --org="$(fly_get "$n" org)" --quiet < /dev/null 2> /dev/null > "$(pwdir "$n")/apps" ||
+      die 1 "fly could not delete the app $app, nor list the organisation's apps (ade-computer rm $n again, or Fly's dashboard)"
+    ! grep -qx "$app" "$(pwdir "$n")/apps" || die 1 "fly could not delete the app $app (ade-computer rm $n again, or Fly's dashboard)"
+  fi
   rm -rf "$(pwdir "$n")"
   say "$n is removed from Fly.io: its Machine, its volume and its app"; }

@@ -306,12 +306,24 @@ bin/ade-computer rm demo                 # names the Machine, the volume and the
 What `up --on fly` makes, in your organisation and region: one Fly app `ade-computer-<name>-<6 hex>` (app names are
 global on Fly), one Machine (`shared-cpu-2x`, 4096 MB unless `--cpus`, `--memory`, `--cpu-kind performance`) and one
 10 GB volume `ade_home` at `/home/ade` (`--home-size`; Fly's scheduled snapshots off). The image is built by Fly's
-builder from this repo's `image/` (Fly's Machines are x86_64; nothing is pushed from here and nothing is made public);
-`--image` takes one you put in `registry.fly.io/<app>` yourself. Without a terminal `up` refuses unless `--yes`.
+builder from this repo's `image/` (Fly's Machines are x86_64; nothing is pushed from here and nothing is made public).
+The build may run on Depot's builders (Fly's default builder service) or on a Fly builder app (`fly-builder-...`)
+that Fly makes in your organisation and keeps after the build; building is free on the day of the prices below.
+`--image` takes only an image in Fly's registry, `registry.fly.io/<an app of your organisation>:<tag>`, that you put
+there yourself (images are shared within an organisation). Without a terminal `up` refuses unless `--yes`.
+`up` of a stopped Fly computer shows what it costs while it runs and asks too.
 
-- **No public address:** no IP is allocated and no public service is declared; `up` checks `fly ips list` and stops
-  the Machine if an address is there. Inside your organisation's private network the desktop answers on port 6080,
-  behind its password; `open` reaches it with `fly proxy`, bound to `127.0.0.1`.
+- **No public address:** no IP is allocated and no public service is declared; every `up` checks `fly ips list` and
+  stops the Machine if an address is there. **Who can reach the desktop:** the app is on a private network of its
+  own (`fly apps create --network=<app>`), so no other app on Fly, yours or anyone's, can reach it; the members of
+  your Fly organisation (and any token for it) can, with `fly proxy` or `fly ssh console`, and still need the desktop
+  password, of which VNC checks only the first 8 characters. `open` reaches it with `fly proxy`, bound to
+  `127.0.0.1`, and the tunnel ends when `open` ends, even if it is killed. `up` says this before it asks. noVNC
+  accepts the desktop's connection only from a page on `127.0.0.1` or `localhost` at the ports `open` uses (6180 to
+  6279), so a web page from elsewhere cannot try passwords through your browser.
+- **A failed `up` leaves nothing running:** once a Machine exists, any failure (no health in 10 minutes, an address,
+  a failed `machine run`, Ctrl-C or a closed terminal) stops it and says the volume still costs money until `rm`.
+  `up` of a computer already running checks the address and the health too, and stops it if they fail.
 - **The password** is made as for a local computer (`~/.config/ade/computers/<name>/password`) and reaches the Machine
   as a file, through a Fly secret sent on standard input (`fly secrets import`), never on a command line. Fly never
   shows a secret's value, but anyone who can `fly ssh console` into the app is root there and can read the file.

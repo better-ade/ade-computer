@@ -7,6 +7,11 @@
   what it creates and what Fly charges (`lib/fly-prices.txt`, 2026-11-22) and asking; `list`, `open` (a tunnel on
   127.0.0.1), `shell`, `stop` and `rm` work for it. The password reaches the Machine as a file through a Fly secret
   sent on standard input. The Fly driver is `lib/ade-computer-fly.sh`, loaded only for a computer on Fly.
+  After review: each app on its own private network; `rm` deletes only this computer's own app and Machines whose
+  metadata name it; a failed `up` stops its Machine; every `up` checks for an address and the health; `up` of a
+  stopped computer shows the price and asks; the tunnel ends with `open` however it ends; `--image` only from
+  `registry.fly.io`; an interrupted `up` stops its Machine; `up` says who can reach the desktop; noVNC on Fly takes
+  the tunnel's origins (ports 6180 to 6279).
 
 ## 0.1.10
 

@@ -143,7 +143,7 @@ desktop).
   default `fly`, else `flyctl`). Every value is checked with `LC_ALL=C` patterns that refuse any control character
   before `fly` is called, and reaches it as `--flag=value` or after `--`.
 - **`up <name> --on fly`** `[--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB] [--image REF]
-  [--yes]`; the name is also a Fly name: not ending in `-`, no `--`. Defaults: `shared`, 2 CPUs, 4096 MB, a 10 GB home.
+  [--yes]`; `--image` only `registry.fly.io/...`; the name is also a Fly name, and no Docker computer's: not ending in `-`, no `--`. Defaults: `shared`, 2 CPUs, 4096 MB, a 10 GB home.
   It prints the app, the Machine's size, the volume's size, the region and the price from `lib/fly-prices.txt` (with
   its date and page) and asks; only a person at the terminal answers (`/dev/tty`; no setting, test or other, stands in
   for them); without a terminal it refuses (exit 2) unless `--yes`.
@@ -153,16 +153,30 @@ desktop).
   built by Fly's builder from `image/` unless `--image`), the password as the file `/run/ade-computer/password`
   (`--file-secret`, with `ADE_COMPUTER_PASSWORD_FILE`). **No public address:** no `-p`, no services, no
   `fly ips allocate`; `fly ips list` is checked after the Machine is made, and an address stops it and fails `up`.
-- **In the Machine:** its command gives `/home/ade` and the password file to uid 1000, drops `ADE_COMPUTER_PW_B64`
-  from the environment, forwards `fly-local-6pn:6080` to noVNC on `127.0.0.1:6080`, and runs `ade-computer-start` as
-  `ade`. `up` waits for `ade-computer-health` (through `fly machine exec`) to say `healthy`.
+- **In the Machine:** its command first unsets `ADE_COMPUTER_PW_B64` in its own shell, so nothing it starts
+  inherits it (if Fly also puts it in the environment of the Machine's first process, root can still read it there);
+  gives `/home/ade` and the password file to uid 1000; writes `/usr/local/bin/ade-computer-fly-health`; keeps a
+  forwarder from `fly-local-6pn:6080` to noVNC on `127.0.0.1:6080` running (restarted when it stops; 32 connections
+  at most); sets `ADE_COMPUTER_ORIGINS` to `http://127.0.0.1:<port>` and `http://localhost:<port>` for every port
+  `open` may use (6180 to 6279, given to the command as its last two arguments); and runs `ade-computer-start` as `ade`. `up` waits for `ade-computer-fly-health` (the image's health and
+  the forwarder; through `fly machine exec`) to say `healthy`, at every `up`, first or again.
+- **Who reaches the desktop:** the app is on its own private network (`--network=<app>`): no other Fly app reaches it;
+  members of the organisation (and its tokens) do, through `fly proxy` or `fly ssh`, behind the desktop password.
+  `up` says so in what it prints before it asks.
+- **Failures:** once a Machine exists, a failed `up` (an interrupt included: INT, TERM, HUP) stops it (and checks that
+  it stopped) and says the volume still costs money; `up` of a running computer whose check fails stops it too;
+  `stop` also checks that the Machine stopped.
 - **The record** `~/.config/ade/computers/<name>/fly`: `driver`, `app`, `org`, `region`, `cpus`, `memory`, `kind`,
   `home`, `made` (`app`, `volume`, `machine`: what exists at Fly), `machine`, `volume`. Written before anything is
   made, so a half-made computer is listed (`half-made`) and `rm` deletes exactly what was made. Checked in full before
-  each command; a line that is not one of these stops it before `fly` runs. No token, no password.
+  each command; a line that is not one of these, a key twice, or an app that is not `ade-computer-<this name>-<hex>`
+  stops it before `fly` runs (`list` skips that computer with a line and exits 1). `rm` also requires every Machine of
+  the app to carry `ade_computer=<name>` in its metadata. No token, no password.
+- **up again:** on a stopped Fly computer, `up` shows the running price and asks (or `--yes`).
 - **list:** a Fly computer's row is `NAME STATE fly:<region> - - -` (STATE as Fly says: `started`, `stopped`, ...).
-- **open:** `fly proxy --bind-addr=127.0.0.1 -- <port>:6080`, the first free port from 6180 to 6279, until Ctrl-C;
-  the tunnel ends with `open`. **shell:** `fly ssh console --user=root --command="su -l ade"`.
+- **open:** `fly proxy --bind-addr=127.0.0.1 --quiet --watch-stdin -- <port>:6080`, the first free port from 6180 to
+  6279, until Ctrl-C; its standard input is a pipe `open` holds (and no browser it opens), so the tunnel ends with
+  `open`, however it ends. **shell:** `fly ssh console --user=root --command="su -l ade"`.
 - **stop** stops the Machine and says the volume (and the stopped Machine's root filesystem) still costs money.
   **rm** names the Machine, the volume and the app, asks, and deletes exactly those; `--keep-home` is refused.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`.

@@ -35,10 +35,14 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
 - **No public address:** `fly apps create`, then `fly machine run` with no `-p`, no `--autostart`/`--autostop`, no
   services; after the Machine is made the launcher runs `fly ips list --json`, and an address there stops the Machine
   and fails `up`.
-- **The desktop:** `fly proxy <free local port>:6080 -a <app> --bind-addr=127.0.0.1`; `open` keeps it until Ctrl-C.
-  In the Machine a forwarder (python3, in the image) listens on `fly-local-6pn:6080` and forwards to noVNC on
-  `127.0.0.1:6080`: noVNC is reachable on the organisation's private network, behind the desktop password, never on
-  a public address.
+- **The desktop:** `fly proxy <free local port>:6080 -a <app> --bind-addr=127.0.0.1 --watch-stdin` ("Watches stdin
+  and terminates once it gets closed", https://fly.io/docs/flyctl/proxy/), its standard input a pipe the launcher
+  holds; `open` keeps it until Ctrl-C. In the Machine a forwarder (python3, in the image, restarted in a loop)
+  listens on `fly-local-6pn:6080` and forwards to noVNC on `127.0.0.1:6080`.
+- **Its own private network:** `fly apps create --network=<app>`: "Apps on separate 6PNs can never communicate unless
+  explicitly configured to do so", and `fly proxy <local:remote> --app <app>` still reaches Machines on a custom 6PN
+  (https://docs.fly.io/networking/custom-private-networks). So only the organisation's members and tokens reach noVNC,
+  behind the password.
 - **The password:** made as for a local computer (`~/.config/ade/computers/<name>/password`), base64-encoded and sent
   on standard input to `fly secrets import --stage` as `ADE_COMPUTER_PW_B64`; the Machine gets it as a file with
   `--file-secret /run/ade-computer/password=ADE_COMPUTER_PW_B64` and `ADE_COMPUTER_PASSWORD_FILE` naming that path.
