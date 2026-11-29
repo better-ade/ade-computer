@@ -16,6 +16,9 @@ FLY_SECRET=ADE_COMPUTER_PW_B64
 FLY_PW=/run/ade-computer/password
 FLY_TUNNEL_FIRST=6180; FLY_TUNNEL_LAST=6279
 FLY_POLL=5; [ "${ADE_COMPUTER_TEST:-}" = 1 ] && FLY_POLL=0
+# how long up waits for a stop (or a listing) it runs in the background: 300 s; a test may set it (tests only)
+FLY_BG_LIMIT=300
+[ "${ADE_COMPUTER_TEST:-}" != 1 ] || ! printf '%s' "${ADE_COMPUTER_TEST_STOP_LIMIT:-}" | grep -Eqx '[1-9][0-9]{0,3}' || FLY_BG_LIMIT="$ADE_COMPUTER_TEST_STOP_LIMIT"
 FLY_TUNNEL=""
 
 # the patterns (LC_ALL=C: no locale widens a range; one line only: no line break or other control character passes)
@@ -146,13 +149,25 @@ fly_volume_ids() { "$FLY_CMD" volumes list --app="$1" --json < /dev/null 2> /dev
 # has none (a Machine the record missed is asked for, not trusted away); unknown when fly cannot say
 fly_state() { local app s; app="$(fly_get "$1" app)"
   s="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"state": *"[a-z_]{1,20}"' | head -1 | sed 's/.*"\([a-z_]*\)"$/\1/')"
-  fly_made "$1" machine || [ -n "$s" ] || { echo half-made; return; }
+  fly_made "$1" machine || { local ids; [ -n "$s" ] && ids="$(fly_machine_ids "$app")" && [ -n "$ids" ] && fly_owned "$1" "$app" "$ids" ||
+    { echo half-made; return; }; }
   echo "${s:-unknown}"; }
-# fly_adopt <name>: a Machine Fly lists in the app that the record missed is recorded (0); 1 when Fly lists none, 2
-# when fly cannot list them
-fly_adopt() { local id; fly_made "$1" machine && return 0
-  id="$(fly_machine_ids "$(fly_get "$1" app)")" || return 2; id="$(printf '%s\n' "$id" | head -1)"
+# fly_owned <name> <app> <ids>: every Machine Fly lists in the app names this computer in its metadata
+# (ade_computer=<name>), as many as <ids> (0); 1 when not; 2 when fly cannot list them
+fly_owned() { local json want have other
+  json="$("$FLY_CMD" machine list --app="$2" --json < /dev/null 2> /dev/null)" || return 2
+  want="$(printf '%s\n' $3 | grep -c .)"
+  have="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo "\"ade_computer\": *\"$1\"" | grep -c .)"
+  other="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo '"ade_computer": *"[^"]*"' | LC_ALL=C grep -Evc "\"ade_computer\": *\"$1\"")"
+  [ "$have" = "$want" ] && [ "$other" = 0 ]; }
+# fly_adopt <name>: a Machine Fly lists in the app that the record missed, and that names this computer in its
+# metadata, is recorded (0); 1 when Fly lists none, 2 when fly cannot list them, 3 (said) when one names another
+fly_adopt() { local id app; fly_made "$1" machine && return 0; app="$(fly_get "$1" app)"
+  id="$(fly_machine_ids "$app")" || return 2
   [ -n "$id" ] || return 1
+  fly_owned "$1" "$app" "$id"; case $? in 0) ;; 2) return 2 ;;
+    *) say "a Machine in $app does not name $1 in its metadata (ade_computer=$1); none is taken as $1's (check it in Fly's dashboard)" >&2; return 3 ;; esac
+  id="$(printf '%s\n' "$id" | head -1)"
   fly_set "$1" machine "$id"; fly_mark "$1" machine; }
 fly_healthy() { local app id out; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
   out="$("$FLY_CMD" machine exec --app="$app" -- "$id" /usr/local/bin/ade-computer-fly-health < /dev/null 2> /dev/null)"
@@ -175,9 +190,14 @@ fly_machine_stop() { local app id i=0 s; app="$(fly_get "$1" app)"; id="${2:-$(f
     sleep "$FLY_POLL"; i=$((i + 1)); done
   return 1; }
 # fly_bg <command>...: run it in a process group of its own (a Ctrl-C at the terminal reaches only the launcher's)
-# and wait for it, however often the launcher is interrupted meanwhile; its exit status
-fly_bg() { local pid rc; set -m; "$@" & pid=$!; set +m
-  while :; do wait "$pid"; rc=$?; [ "$rc" -gt 128 ] && kill -0 "$pid" 2> /dev/null || break; done; return "$rc"; }
+# and wait for it, however often the launcher is interrupted meanwhile, but no longer than FLY_BG_LIMIT seconds (a
+# fly that waits on the terminal is stopped in the background for good): its exit status, or 124 after the limit,
+# when the job is ended and the caller says what may still be running
+fly_bg() { local pid end; end=$((SECONDS + FLY_BG_LIMIT)); set -m; "$@" & pid=$!; set +m
+  while kill -0 "$pid" 2> /dev/null; do
+    [ "$SECONDS" -lt "$end" ] || { kill -TERM -- "-$pid" 2> /dev/null; kill -CONT -- "-$pid" 2> /dev/null; return 124; }
+    sleep 0.2; done
+  wait "$pid"; }
 # fly_stopping <name>: from here on an interrupt does not end the launcher while it stops the Machine; it says so
 # (a handler, not "ignore": an ignored INT is inherited, and fly may take it back)
 fly_stopping() { FLY_STOP_NAME="$1"
@@ -352,7 +372,8 @@ fly_stop() { local n="$1" app gb; fly_check "$n"; fly_ready; app="$(fly_get "$n"
   # a half-made computer: Fly is asked whether there is a Machine after all (the record may have missed it)
   fly_adopt "$n"; case $? in
     1) die 1 "$n is half made on Fly.io; Fly lists no Machine in $app to stop (ade-computer rm $n removes what was made)" ;;
-    2) die 1 "fly could not list $app's Machines; one may be running and billed (fly machine list --app=$app)" ;; esac
+    2) die 1 "fly could not list $app's Machines; one may be running and billed (fly machine list --app=$app)" ;;
+    3) die 1 "$n: a Machine in $app does not name $n in its metadata (ade_computer=$n); nothing stopped (check it in Fly's dashboard)" ;; esac
   fly_machine_stop "$n" || die 1 "fly could not stop $n; it may still be running and billed (fly machine list --app=$app)"
   say "$n is stopped on Fly.io; its home volume (${gb:-?} GB) still costs money while it exists (\$$(fly_vol_monthly "${gb:-0}")/month), and so does the stopped Machine's root filesystem (\$$(fly_price_field rate rootfs_gb_month)/GB/month); ade-computer rm $n deletes them, ade-computer up $n starts it again"; }
 
@@ -367,21 +388,18 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
   if [ -z "$app" ] || ! fly_made "$n" app; then
     rm -rf "$(pwdir "$n")"; say "nothing of $n was made at Fly.io; its local record is removed"; return 0; fi
   fly_ready
-  # a listing that fails is not an empty one: nothing is deleted, unless the organisation's apps lack the app (an app
-  # whose create failed); then only the app's removal is tried, and its fallback below forgets the record
+  # a listing that fails is not an empty one: nothing at Fly is deleted then, ever. Only when Fly says the app does
+  # not exist (fly status: "Could not find App", an app whose create failed) is the local record forgotten
   if ! ids="$(fly_machine_ids "$app")"; then
-    "$FLY_CMD" apps list --org="$(fly_get "$n" org)" --quiet < /dev/null 2> /dev/null > "$(pwdir "$n")/apps" && ! grep -qx -- "$app" "$(pwdir "$n")/apps" ||
-      die 1 "fly could not list $app's Machines; nothing deleted (ade-computer rm $n again)"
-    ids=""; fi
+    local st; st="$("$FLY_CMD" status --app="$app" < /dev/null 2>&1)" && die 1 "fly could not list $app's Machines; nothing deleted (ade-computer rm $n again)"
+    printf '%s\n' "$st" | grep -qi 'could not find app' || die 1 "fly could not list $app's Machines, nor say that $app is gone; nothing deleted (ade-computer rm $n again)"
+    rm -rf "$(pwdir "$n")"; say "Fly.io has no app $app: nothing of $n was made there; its local record is removed"; return 0; fi
   vols="$(fly_volume_ids "$app")"
   # each Machine in the app must name this computer in its metadata (ade_computer=<name>), or nothing is deleted
   if [ -n "$ids" ]; then
-    local json want have other
-    json="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null)" || die 1 "fly could not list $app's Machines; nothing deleted"
-    want="$(printf '%s\n' $ids | grep -c .)"
-    have="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo "\"ade_computer\": *\"$n\"" | grep -c .)"
-    other="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo '"ade_computer": *"[^"]*"' | LC_ALL=C grep -Evc "\"ade_computer\": *\"$n\"")"
-    [ "$have" = "$want" ] && [ "$other" = 0 ] || die 1 "the Machines of $app do not all name $n in their metadata (ade_computer=$n); nothing deleted (check it in Fly's dashboard)"
+    fly_owned "$n" "$app" "$ids"; case $? in 0) ;;
+      2) die 1 "fly could not list $app's Machines; nothing deleted" ;;
+      *) die 1 "the Machines of $app do not all name $n in their metadata (ade_computer=$n); nothing deleted (check it in Fly's dashboard)" ;; esac
   fi
   [ -n "$ids" ] || ! fly_made "$n" machine || ids="$(fly_get "$n" machine)"
   [ -n "$vols" ] || ! fly_made "$n" volume || vols="$(fly_get "$n" volume)"

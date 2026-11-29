@@ -268,9 +268,9 @@ apps destroy --yes -- $app" ] || fail "rm does not delete exactly the Machine, t
   [ "$RC" = 0 ] && [ "$(calls | grep destroy | sed "s/ $//")" = "volumes destroy --app=$app --yes -- vol_fake0123abcd
 apps destroy --yes -- $app" ] || fail "rm of a half-made computer does not delete its volume and app: $(calls | grep destroy)"
   echo 1 > "$FAKE_FLY_DIR/rc.apps-create"; up_fly early; rm -f "$FAKE_FLY_DIR/rc.apps-create"
-  : > "$FAKE_FLY_DIR/calls"; ac rm early --yes
-  [ "$RC" = 0 ] && [ "$(ncalls '^machine destroy\|^volumes destroy')" = 0 ] && calls | grep -q "^apps list --org=$ORG --quiet" && [ ! -e "$HOME/.config/ade/computers/early" ] ||
-    fail "a computer whose app was never made is not just forgotten: $RC $ERR"
+  app="$(app_of early)"; : > "$FAKE_FLY_DIR/calls"; ac rm early --yes
+  [ "$RC" = 0 ] && [ "$(ncalls '^machine destroy\|^volumes destroy')" = 0 ] && calls | grep -q "^status --app=$app \$" && [ ! -e "$HOME/.config/ade/computers/early" ] ||
+    fail "a computer whose app was never made is not just forgotten: $RC $ERR [$(calls)]"
   # B2: a Machine that never turns healthy is stopped, and up says the volume still costs money
   fresh rm2; echo 'unhealthy: noVNC does not answer' > "$FAKE_FLY_DIR/health"; up_fly sick
   [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of sick)/state")" = stopped ] && printf '%s\n' "$ERR" | grep -q 'Machine is stopped.*volume still costs' ||
@@ -325,6 +325,25 @@ apps destroy --yes -- $app" ] || fail "rm of a half-made computer does not delet
   chmod 700 "$HOME/.config/ade/computers/ro"
   [ "$RC" = 1 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$(app_of ro)/state")" = stopped ] && printf '%s\n' "$ERR" | grep -q 'Machine is stopped' ||
     fail "a record that cannot be written leaves the Machine running: exit $RC, $ERR"
+  # round 3, N1: rm cannot list the Machines and the organisation's app list does not show the app as a line of its
+  # own (a table, another app): Fly has not said the app is gone, so nothing is deleted, whatever the record names
+  fresh rm7; up_fly demo; app="$(app_of demo)"; printf 'ade_computer=someone-else\n' > "$FAKE_FLY_DIR/apps/$app/meta"
+  echo 1 > "$FAKE_FLY_DIR/rc.machine-list"; printf 'NAME OWNER STATUS\n%s myorg deployed\n' "$app" > "$FAKE_FLY_DIR/out.apps-list"
+  : > "$FAKE_FLY_DIR/calls"; ac rm demo --yes; rm -f "$FAKE_FLY_DIR/rc.machine-list" "$FAKE_FLY_DIR/out.apps-list"
+  [ "$RC" = 1 ] && [ "$(ncalls destroy)" = 0 ] && [ -d "$FAKE_FLY_DIR/apps/$app" ] && [ -e "$HOME/.config/ade/computers/demo/fly" ] &&
+    printf '%s\n' "$ERR" | grep -q 'nothing deleted' || fail "rm deletes when it cannot list the Machines and the app list is not plain: exit $RC, $(calls | grep destroy), $ERR"
+  # round 3, N2: a stop that never ends (fly waiting on the terminal, say) is waited for only so long; up says the
+  # Machine may still be running and billed
+  fresh rm8; echo '[{"Address": "2a09:8280:1::1"}]' > "$FAKE_FLY_DIR/ips"; echo 30 > "$FAKE_FLY_DIR/stop_seconds"; i=$SECONDS
+  ADE_COMPUTER_TEST_STOP_LIMIT=2 up_fly hang; i=$((SECONDS - i)); rm -f "$FAKE_FLY_DIR/ips" "$FAKE_FLY_DIR/stop_seconds"
+  [ "$RC" = 1 ] && [ "$i" -lt 15 ] && printf '%s\n' "$ERR" | grep -q 'may still be running and billed: fly machine stop --app=' ||
+    fail "a stop that never ends is waited for past the limit: exit $RC after $i s, $ERR"
+  # round 3, N3: a Machine Fly lists that names another computer in its metadata is not taken as this one's
+  fresh rm9; echo 99 > "$FAKE_FLY_DIR/fail_next.machine-list"; up_fly own; rm -f "$FAKE_FLY_DIR/fail_next.machine-list"; app="$(app_of own)"
+  printf 'ade_computer=someone-else\n' > "$FAKE_FLY_DIR/apps/$app/meta"; : > "$FAKE_FLY_DIR/calls"; ac stop own
+  [ "$RC" = 1 ] && [ "$(ncalls '^machine stop')" = 0 ] && [ "$(cat "$FAKE_FLY_DIR/apps/$app/state")" = started ] &&
+    ! grep -q '^machine=' "$HOME/.config/ade/computers/own/fly" && printf '%s\n' "$ERR" | grep -q 'does not name own' ||
+    fail "stop takes a Machine whose metadata names another computer: exit $RC, $(calls | grep 'machine stop'), $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_hostile() { T=fly_hostile; local f0="$FAILS" v f

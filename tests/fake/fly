@@ -8,7 +8,7 @@
 # (do it, then exit 1), stop_noop (machine stop succeeds and changes nothing),
 # exec_seconds (machine exec waits that long first), stop_seconds (machine stop waits that long first),
 # fail_next.<cmd>-<sub> (holds N: the next N such calls exit 1, nothing done), then.<cmd>-<sub> (a bash script run
-# after such a call). proxy --watch-stdin ends at the end of its standard input, as fly's does.
+# after such a call). status --app=<app> fails with fly's "Could not find App" for an app it does not have. proxy --watch-stdin ends at the end of its standard input, as fly's does.
 set -u
 F="${FAKE_FLY_DIR:?}"; mkdir -p "$F/apps" "$F/stdin"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
@@ -58,6 +58,7 @@ def watch():
 if sys.argv[3] == "1": threading.Thread(target=watch, daemon=True).start()
 time.sleep(float(sys.argv[2]))' "$p" "$(cat "$F/proxy_seconds" 2> /dev/null || echo 3600)" "$w" ;;
   ssh-console) echo "fake ssh" ;;
+  status-*) [ -d "$D" ] || { echo "Error: failed to get app: Could not find App \"$A\"" >&2; exit 1; }; echo "App $A" ;;
   *) exit 0 ;;
 esac
 [ ! -e "$F/then.$key" ] || bash "$F/then.$key"

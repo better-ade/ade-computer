@@ -83,9 +83,21 @@ tests: the story's "Fix round 2"). The design points it adds:
   `fly machine list` says, and `stop`/`up` record a Machine Fly lists that the record missed.
 - **A record that cannot be written after the Machine exists** stops it by its id rather than ending `up`.
 
+## Fix round 3 (2026-11-29, owner-approved that day)
+After the adversarial review of ddf4d0c the owner approved a third, small fix round for N1, N2 and N3 (details and
+tests: the story's "Fix round 3"). The design points it adds:
+- **A failed listing deletes nothing at Fly.** `rm` no longer reads the organisation's app list; it asks `fly status
+  --app` and forgets the local record only when that fails with "Could not find App". Any other answer: nothing deleted.
+- **The background wait is bounded.** A `fly` that reads the terminal is stopped (SIGTTIN) in its own process group,
+  so `fly_bg` polls `kill -0` until a `$SECONDS` limit (300 s), then ends the job and returns 124; the caller says the
+  Machine may still be running and billed, and how to stop it.
+- **Adoption checks ownership.** `fly_owned` (the metadata check `rm` uses) gates `fly_adopt` and the state shown for
+  a record with no Machine.
+
 ## Could not confirm from the documentation (the owner check settles them)
 
 - The exact text `fly` prints when not signed in.
+- The exact text `fly status` prints for an app that does not exist (the driver looks for "Could not find App").
 - Whether a Machine runs the image's `USER ade` (the start step works either way: as root it drops to uid 1000 with
   `setpriv`; as `ade` it uses `sudo -n`).
 - The owner and mode of a `--file-secret` file (the start step sets them).
