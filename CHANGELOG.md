@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The ADE terminal 0.34.0 (PC8), on amd64: a click on a file in Code trail pops it out, and the pop-out reads the
+  file in its language, with changes side by side. arm64 still has none: 0.34.0's Linux arm64 build failed.
+
 ## 0.1.2
 
 - A browser on the desktop (PC7): Brave 1.100.62 (its release zip, sha256 pinned per architecture), in the menu and on
