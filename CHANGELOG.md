@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
 - The ADE terminal 0.35.0 (PC13) on amd64 and arm64: Code trail's explorer fills the window and a click pops the file
   out, the Preview pops out, and saved SSH sessions open ssh in a tab.
