@@ -41,7 +41,7 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   bad="$(grep -Ev '^(#.*)?$' "$V" | grep -Ev '^[A-Z][A-Z0-9_]*(_amd64|_arm64)?=[A-Za-z0-9.@/:_-]+$|^[A-Z][A-Z0-9_]*_INTEGRITY=sha512-[A-Za-z0-9+/]+={0,2}$' || true)"
   [ -z "$bad" ] || fail "versions.env has a line that is not NAME=value: $bad"
   for n in UBUNTU_DIGEST ADE_COMPUTER_VERSION ADE_CLI_VERSION ADE_CLI_SHA256 ADE_CLI_RELEASE_SHA256 ADE_CLI_INSTALL_SHA256 CLAUDE_VERSION NODE_VERSION BUN_VERSION \
-           GITLEAKS_VERSION PLAYWRIGHT_MCP_VERSION GEMINI_CLI_VERSION GEMINI_CLI_INTEGRITY ADE_TERMINAL_VERSION ADE_TERMINAL_SHA256; do
+           GITLEAKS_VERSION PLAYWRIGHT_MCP_VERSION GEMINI_CLI_VERSION GEMINI_CLI_INTEGRITY ADE_TERMINAL_VERSION; do
     grep -q "^$n=" "$V" || fail "versions.env has no $n"; done
   # ade-cli: a release tag, its ade checked against its release.json too; the marker's version is this repo's
   grep -Eq '^ADE_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$V" || fail "ADE_CLI_VERSION is not a release version"
@@ -162,7 +162,7 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
   done <<'EOF'
 ADE_CLI_VERSION 0.2.22
 CLAUDE_VERSION 2.1.332
-ADE_TERMINAL_VERSION 0.34.0
+ADE_TERMINAL_VERSION 0.34.1
 ADE_COMPUTER_VERSION 0.1.3
 BRAVE_VERSION 1.100.62
 EOF
@@ -171,11 +171,13 @@ EOF
   for n in $(grep -Eo '^[A-Z0-9_]+_VERSION=' "$V" | sed 's/_VERSION=$//'); do
     case "$n" in ADE_COMPUTER|PLAYWRIGHT_MCP) continue ;; esac
     grep -Eq "^${n}_(SHA256|SHA256_amd64|INTEGRITY)=" "$V" || fail "$n has a version but no sha256 or integrity"; done
-  grep -Eq '^ADE_TERMINAL_SHA256=[0-9a-f]{64}$' "$V" || fail "ADE_TERMINAL_SHA256 is not a sha256"
-  for n in amd64 arm64; do grep -Eq "^CLAUDE_SHA256_$n=[0-9a-f]{64}\$" "$V" || fail "CLAUDE_SHA256_$n is not a sha256"; done
-  # the ADE terminal's file name in its release, at the pin
-  grep -qF 'releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_amd64.deb" "$t/ade-terminal.deb" "$ADE_TERMINAL_SHA256"' "$I" ||
-    fail "the ADE terminal is not fetched as Better.Terminal_<version>_amd64.deb with its sha256"
+  # PC12: the ADE terminal has one sha256 per architecture, as the other per-arch pins; the single one is gone
+  grep -q '^ADE_TERMINAL_SHA256=' "$V" && fail "versions.env still has the single ADE_TERMINAL_SHA256"
+  for n in amd64 arm64; do grep -Eq "^CLAUDE_SHA256_$n=[0-9a-f]{64}\$" "$V" || fail "CLAUDE_SHA256_$n is not a sha256"
+    grep -Eq "^ADE_TERMINAL_SHA256_$n=[0-9a-f]{64}\$" "$V" || fail "ADE_TERMINAL_SHA256_$n is not a sha256"; done
+  # the ADE terminal's file name in its release, at the pin, for this architecture, checked against that one's sha256
+  grep -qF 'releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_${ARCH}.deb" "$t/ade-terminal.deb" "$(sha ADE_TERMINAL)"' "$I" ||
+    fail "the ADE terminal is not fetched as Better.Terminal_<version>_<arch>.deb with \$(sha ADE_TERMINAL)"
   # the Gemini CLI: an exact version and npm's sha512 integrity
   grep -Eq '^GEMINI_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$V" || fail "GEMINI_CLI_VERSION is not an exact release version"
   grep -Eq '^GEMINI_CLI_INTEGRITY=sha512-[A-Za-z0-9+/]{86}==$' "$V" || fail "GEMINI_CLI_INTEGRITY is not npm's sha512 integrity"
@@ -261,5 +263,25 @@ browser_on_desktop() { T=browser_on_desktop; local f0="$FAILS" part m
     fail "README does not say Brave is in the menu and on the Desktop and opens links"
   [ "$FAILS" = "$f0" ] && pass; }
 
-static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop
+# PC12: the ADE terminal on every architecture (its release has a .deb for amd64 and arm64 from v0.34.1). No line of
+# install.sh or apps.sh that names it tests the architecture or names one; its install, its menu entry and its line in
+# ade-computer-apps are those of any app; the README says nothing of it being amd64 only.
+terminal_every_arch() { T=terminal_every_arch; local f0="$FAILS" A=image/apps.sh f bad m
+  [ -f "$I" ] && [ -f "$A" ] || { fail "the image files are missing"; return; }
+  for f in "$I" "$A"; do
+    bad="$(grep -v '^ *#' "$f" | grep -Ei 'ade.terminal|better-terminal|ADE_TERMINAL' | grep -E 'amd64|arm64|"\$ARCH" *!?=' || true)"
+    [ -z "$bad" ] || fail "$f holds the ADE terminal to an architecture: $bad"
+    grep -q 'has no Linux \$ARCH build' "$f" && fail "$f still says the ADE terminal has no build for an architecture"; done
+  grep -qxF '  if ! have "ade-terminal-$ADE_TERMINAL_VERSION"; then' "$I" || fail "the ADE terminal is not installed on every architecture"
+  sed -n '/^install_apps() {/,/^}$/p' "$I" | grep -qxF '  entry better-terminal "ADE terminal" "better-terminal" better-terminal "System;TerminalEmulator;"' ||
+    fail "the ADE terminal's menu entry is not made on every architecture"
+  grep -qxF 'app "ADE terminal" better-terminal' "$A" || fail "ade-computer-apps does not list the ADE terminal as it lists any app"
+  bad="$(grep -Ei 'ade.terminal' README.md | grep -Ei 'amd64|arm64' || true)"
+  [ -z "$bad" ] || fail "README holds the ADE terminal to an architecture: $bad"
+  m="$(sed -n '/^- \*\*Desktop apps\*\*/,/^- \*\*[A-Z]/p' README.md | sed '$d' | tr '\n' ' ')"
+  [ -n "$m" ] || fail "README has no desktop apps"
+  printf '%s\n' "$m" | grep -Eqi 'amd64 only|no Linux arm64 build' && fail "README says the ADE terminal is amd64 only"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch
 [ "$FAILS" = 0 ] && echo ok

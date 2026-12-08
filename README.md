@@ -10,7 +10,7 @@ Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. Th
 [ade](https://github.com/better-ade/ade-cli), the command (in the image); [ade-brain](https://github.com/better-ade/ade-brain), the
 hub; [ade-method](https://github.com/better-ade/ade-method), the rules; [ade-skills](https://github.com/better-ade/ade-skills),
 the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; and
-[ade-terminal](https://github.com/better-ade/ade-terminal), the desktop app (in the image on amd64). More at [ade.ardata.tech](https://ade.ardata.tech/).
+[ade-terminal](https://github.com/better-ade/ade-terminal), the desktop app (in the image). More at [ade.ardata.tech](https://ade.ardata.tech/).
 
 | Part | What it is |
 |---|---|
@@ -68,9 +68,8 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   desktop.
 - **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package, `--password-store=basic`
   because there is no keyring; telemetry off in a new home; its first window offers a sign-in, which "Continue without
-  Signing In" closes), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`; **amd64 only**: its release
-  has no Linux arm64 build, so an arm64 computer does not have it and `ade-computer-apps` says so), PuTTY (`putty`,
-  `plink`, `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
+  Signing In" closes), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`), PuTTY (`putty`, `plink`,
+  `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
 - **The browsers' and VS Code's sandbox:** `brave`, `chromium` and `code` (from the menu or typed in a terminal) keep their own
   sandbox wherever the computer can make a user namespace (Docker Desktop on a Mac can). Where it cannot (Docker's
   default seccomp profile on a Linux machine refuses them), they run with `--no-sandbox`: then a hostile web page, or a
