@@ -6,18 +6,20 @@
 # fetched again, so a second run needs no network.
 #   --tools    everything but the desktop: the [tools] packages of packages.txt (Ubuntu's versions, named, no
 #              recommended packages); each pinned tool of versions.env from its publisher over https, checked against
-#              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium); the
-#              desktop apps (VS Code, DBeaver, the ADE terminal on amd64, PuTTY, DB Browser for SQLite, psql, mysql,
-#              sqlite3); the marker /etc/ade-computer (the version); the user ade. Nothing in it assumes a container.
+#              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium) or,
+#              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VS Code, DBeaver, the ADE terminal
+#              on amd64, PuTTY, DB Browser for SQLite, psql, mysql, sqlite3); the marker /etc/ade-computer (the
+#              version); the user ade. Nothing in it assumes a container.
 #   --desktop  the [desktop] packages (XFCE, Xvfb, x11vnc, noVNC, websockify, tini) and the computer's own scripts:
 #              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal, and the
 #              "Start here" launcher.
 # Building the image (ADE_COMPUTER_IMAGE=1, set by the Dockerfile only) adds what only the image may do: the base
 # image's user ubuntu gives up uid 1000 to ade; the container marker /etc/ade-computer-image; the apps' menu entries
-# replaced by ours; the code and chromium wrappers on PATH; /etc/profile.d/ade-computer.sh; the apt lists removed. On
-# any other machine no user is removed, an existing ade account keeps its sudo rules, a Node already in /usr/local is
-# used rather than replaced, apt lists and other packages' files are left alone. A user ade the script creates gets
-# sudo without a password (README). Nothing here holds or takes a secret.
+# replaced by ours; the code and chromium wrappers on PATH; /etc/profile.d/ade-computer.sh; the Gemini CLI's system
+# settings (/etc/gemini-cli/settings.json: no self-update, no usage statistics); the apt lists removed. On any other
+# machine no user is removed, an existing ade account keeps its sudo rules, a Node already in /usr/local is used rather
+# than replaced, apt lists and other packages' files are left alone. A user ade the script creates gets sudo without a
+# password (README). Nothing here holds or takes a secret.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 say() { echo "install: $*"; }
@@ -38,6 +40,8 @@ STAMPS=/var/lib/ade-computer/installed
 sha() { local v="${1}_SHA256_${ARCH}"; printf '%s' "${!v}"; }
 # fetch <url> <file> <sha256>: https only (redirects too); the file is removed unless its sha256 matches
 fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$1 does not match its pinned sha256"; }; }
+# integrity <file>: the file's sha512 as npm writes it (sha512-<base64>), to compare with a pinned registry integrity
+integrity() { python3 -c 'import base64, hashlib, sys; print("sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode())' "$1"; }
 # have <key> / done_ <key>: a pinned install already made at this version and architecture (key = name-version)
 have() { [ -f "$STAMPS/$1-$ARCH" ] && { say "$1 already installed"; return 0; }; return 1; }
 done_() { mkdir -p "$STAMPS" && : > "$STAMPS/$1-$ARCH"; }
@@ -76,7 +80,7 @@ hide() { [ ! -f "$1" ] || desktop-file-edit --set-key=NoDisplay --set-value=true
 install_tools() {
   # shellcheck source=/dev/null
   . "$here/versions.env"
-  local t; t="$(mktemp -d)"
+  local t p; t="$(mktemp -d)"
   apt_install tools
   # bat is batcat on Ubuntu; ade looks for both, people type bat
   [ -e /usr/local/bin/bat ] || ln -s /usr/bin/batcat /usr/local/bin/bat
@@ -129,6 +133,22 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     chmod -R a+rX /opt/ms-playwright
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; fi
+  # the Gemini CLI: the registry's tarball at the pin (npm pack writes it as published), checked against the pinned
+  # integrity, then unpacked as it is, for every user. It has no dependencies; its optional ones (keytar, node-pty)
+  # would come from the registry unpinned (npm fetched them even with --omit=optional), so npm does not install it.
+  # Without them it keeps its sign-in in a file and runs commands without a pty. Its file list is kept for the image
+  # test. No sign-in and no key are here.
+  if ! have "gemini-cli-$GEMINI_CLI_VERSION"; then
+    mkdir -p "$t/gemini"
+    npm pack --loglevel=warn --pack-destination "$t/gemini" "@google/gemini-cli@${GEMINI_CLI_VERSION}" > /dev/null
+    [ "$(integrity "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz")" = "$GEMINI_CLI_INTEGRITY" ] ||
+      { rm -rf "$t/gemini"; die "@google/gemini-cli@$GEMINI_CLI_VERSION does not match its pinned integrity"; }
+    p=/usr/local/lib/node_modules/@google/gemini-cli; rm -rf "$p"; install -d "$p" /usr/local/share/ade-computer
+    tar -xzf "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz" -C "$p" --strip-components=1 --no-same-owner
+    tar -tzf "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz" | sed -n 's|^package/||p' | LC_ALL=C sort > /usr/local/share/ade-computer/gemini-cli.files
+    chmod -R a+rX "$p"; chmod 755 "$p/bundle/gemini.js"; ln -sf ../lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini
+    npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
+    done_ "gemini-cli-$GEMINI_CLI_VERSION"; fi
   install -m 755 "$here/apps.sh" /usr/local/bin/ade-computer-apps
   install_apps "$t"
   rm -rf "$t"
@@ -142,6 +162,13 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     install -m 755 "$here/code.sh" /usr/local/bin/code
     printf '%s\n' '# ade-computer (image/install.sh): pinned tools stay at their pins; Playwright finds its Chromium' \
       'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' > /etc/profile.d/ade-computer.sh
+    # the Gemini CLI's system settings (they override every user's and project's): it stays at its pin (no update and
+    # no update check) and sends no usage statistics. The keys, for that version:
+    # https://github.com/google-gemini/gemini-cli/blob/v0.72.1/docs/reference/configuration.md
+    install -d -m 755 /etc/gemini-cli
+    printf '%s\n' '{' '  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },' \
+      '  "privacy": { "usageStatisticsEnabled": false }' '}' > /etc/gemini-cli/settings.json
+    chmod 644 /etc/gemini-cli/settings.json
   fi
   install_user
 }

@@ -4,7 +4,8 @@
 # end (ADE_COMPUTER_TEST_KEEP_IMAGE=1 keeps the image tag, to iterate). Ports are published on 127.0.0.1 only.
 set -u
 cd "$(dirname "$0")/.." || exit 1
-TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret"
+TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret
+  image_has_gemini image_ade_current no_keys_in_image"
 if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
   for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
@@ -65,7 +66,7 @@ echo "built in $(( $(date +%s) - t0 ))s; $(docker image inspect -f '{{.Size}}' "
 
 # the tool checks of AC2, as one shell snippet for a login shell of ade (the image, and install.sh --tools alone)
 TOOL_CHECKS='echo "user $(id -un) $(id -u)"
-  for t in ade claude git python3 node bun tmux gitleaks gh chromium bat pdftotext pdftoppm chafa; do
+  for t in ade claude gemini git python3 node bun tmux gitleaks gh chromium bat pdftotext pdftoppm chafa; do
     command -v "$t" > /dev/null && echo "has $t" || echo "missing $t"; done
   ade help > /dev/null 2>&1 && echo "ade runs"
   echo "claude $(claude --version 2>&1 | head -1)"; echo "node $(node --version)"; echo "bun $(bun --version)"
@@ -117,7 +118,8 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
     id ubuntu > /dev/null 2>&1 && echo "ubuntu kept"
     test -e /etc/sudoers.d/ade && echo "sudo given to the existing ade"
     test -e /etc/apt/sources.list.d/vscode.list || echo "the vscode source was removed"
-    for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image; do test -e "$f" && echo "image-only $f"; done
+    for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image /etc/gemini-cli/settings.json; do
+      test -e "$f" && echo "image-only $f"; done
     ls /usr/share/applications/ade-computer-* > /dev/null 2>&1 && echo "image-only menu entries"
     for f in code com.microsoft.VSCode dbeaver-ce putty sqlitebrowser; do
       grep -q "^NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "menu entries hidden ($f)"; done
@@ -126,7 +128,7 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
     runuser -u ade -- bash -lc "$(declare -f chromium); $1"' _ "$TOOL_CHECKS" 2>&1)"
   printf '%s\n' "$out" | grep -q 'run failed' && { fail "$(printf '%s\n' "$out" | tail -12)"; return; }
   tools_ok "$out" any
-  printf '%s\n' "$out" | grep -Eq '^again: (9|1[0-2])$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -Eq '^again: 1[0-3]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
   printf '%s\n' "$out" | grep -q '^ubuntu kept$' || fail "install.sh removed the machine's user ubuntu"
   printf '%s\n' "$out" | grep -q '^desktop ' && fail "--tools installed the desktop: $(printf '%s\n' "$out" | grep '^desktop ' | tr '\n' ' ')"
   printf '%s\n' "$out" | grep -Eq '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' &&
@@ -394,5 +396,85 @@ image_no_secret() { T=image_no_secret; local f0="$FAILS" x="ade-computer-test-sc
     fail "the image holds a Claude login"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC6: the Gemini CLI at its pin, on PATH for ade; its system settings (they override every user's and project's, at
+# the path the pinned bundle reads) turn its self-update, its update check and its usage statistics off; none of its
+# files is outside the pinned tarball's file list (nothing was fetched or compiled at install, e.g. keytar or node-pty)
+image_has_gemini() { T=image_has_gemini; local f0="$FAILS" out v
+  v="$(pin GEMINI_CLI_VERSION)"
+  out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
+    echo "user $(id -un)"; echo "path $(command -v gemini)"
+    timeout 60 gemini --version 2>&1 | sed "s/^/version /"
+    echo "system-path ${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-unset}"
+    p=/usr/local/lib/node_modules/@google/gemini-cli
+    grep -rlqF "\"/etc/gemini-cli/settings.json\"" "$p/bundle" && echo "reads /etc/gemini-cli/settings.json"
+    [ -s /usr/local/share/ade-computer/gemini-cli.files ] && echo "has file list"
+    find "$p" ! -type d -printf "%P\n" | LC_ALL=C sort | LC_ALL=C comm -23 - /usr/local/share/ade-computer/gemini-cli.files | sed "s/^/extra /"
+    stat -c "mode %a %U" /etc/gemini-cli/settings.json
+    python3 -c "$1" /etc/gemini-cli/settings.json' _ 'import json, sys
+d = json.load(open(sys.argv[1])); g = d.get("general", {}); p = d.get("privacy", {})
+print("settings", g.get("enableAutoUpdate"), g.get("enableAutoUpdateNotification"), p.get("usageStatisticsEnabled"))' 2>&1)"
+  printf '%s\n' "$out" | grep -qx 'user ade' || fail "the shell does not run as ade"
+  printf '%s\n' "$out" | grep -qx 'path /usr/local/bin/gemini' || fail "gemini is not on ade's PATH: $(printf '%s\n' "$out" | grep '^path')"
+  printf '%s\n' "$out" | grep -qx "version $v" || fail "gemini --version is not $v: $(printf '%s\n' "$out" | grep '^version' | cut -c1-200)"
+  printf '%s\n' "$out" | grep -qx 'system-path unset' || fail "GEMINI_CLI_SYSTEM_SETTINGS_PATH moves the system settings: $(printf '%s\n' "$out" | grep '^system-path')"
+  printf '%s\n' "$out" | grep -qx 'reads /etc/gemini-cli/settings.json' || fail "the Gemini CLI $v does not read /etc/gemini-cli/settings.json"
+  printf '%s\n' "$out" | grep -qx 'mode 644 root' || fail "the settings are not root's, readable by all: $(printf '%s\n' "$out" | grep '^mode')"
+  printf '%s\n' "$out" | grep -qx 'settings False False False' || fail "auto-update, the update check or usage statistics are not off: $(printf '%s\n' "$out" | grep -E '^settings|Error' | head -2)"
+  printf '%s\n' "$out" | grep -qx 'has file list' || fail "the pinned tarball's file list is missing"
+  printf '%s\n' "$out" | grep -q '^extra ' && fail "files outside the pinned tarball are installed: $(printf '%s\n' "$out" | grep '^extra ' | head -5 | tr '\n' ' ')"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC6: ade, Claude Code and the ADE terminal (amd64) report PC6's pins themselves
+image_ade_current() { T=image_ade_current; local f0="$FAILS" out
+  out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
+    echo "arch $(dpkg --print-architecture)"; ade version 2>&1 | sed "s/^/ade-says /"
+    claude --version 2>&1 | sed "s/^/claude-says /"
+    dpkg-query -W -f "terminal-says \${Version}\n" better-terminal 2> /dev/null' 2>&1)"
+  printf '%s\n' "$out" | grep -qx "ade-says ade $(pin ADE_CLI_VERSION)" || fail "ade is not $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep '^ade-says')"
+  printf '%s\n' "$out" | grep -q "^claude-says $(pin CLAUDE_VERSION) " || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude-says')"
+  if printf '%s\n' "$out" | grep -qx 'arch amd64'; then
+    printf '%s\n' "$out" | grep -qx "terminal-says $(pin ADE_TERMINAL_VERSION)" || fail "the ADE terminal is not $(pin ADE_TERMINAL_VERSION): $(printf '%s\n' "$out" | grep '^terminal-says')"
+  else printf '%s\n' "$out" | grep -q '^terminal-says' && fail "an ADE terminal is there on an architecture it has no build for"; fi
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC6: no provider key and no Gemini credential in the image: no key-shaped variable in the image's shell or ade's login
+# shell, no Gemini sign-in in any home, the Gemini settings hold the three settings only. The default rules skip every
+# node_modules folder, so the whole-filesystem scan never reads the Gemini CLI: it is scanned here from a copy, every
+# file within the scan's size limit; the same scan then finds tokens planted in that copy (made here; nobody's).
+no_keys_in_image() { T=no_keys_in_image; local f0="$FAILS" out conf
+  conf="$(cat tests/gitleaks-image.toml)"
+  out="$(docker run --rm --network none --user 0 --entrypoint /bin/bash "$IMG" -c '
+    { env; runuser -u ade -- bash -lc env; } | sed -n "s/=.*//p" | grep -E "API_KEY|TOKEN|SECRET|PASSWORD|OAUTH|CREDENTIALS" | sort -u | sed "s/^/variable /"
+    for d in /home/* /root /etc/skel; do [ -e "$d/.gemini" ] && echo "sign-in $d/.gemini"; done
+    ls -A /etc/gemini-cli | sed "s/^/etc-gemini /"
+    python3 -c "$1" /etc/gemini-cli/settings.json' _ 'import json, sys
+def keys(d, at=""):
+    for k, v in d.items():
+        yield from keys(v, at + k + ".") if isinstance(v, dict) else [at + k]
+print("keys", " ".join(sorted(keys(json.load(open(sys.argv[1]))))))' 2>&1)"
+  printf '%s\n' "$out" | grep -q '^variable ' && fail "a variable can carry a key: $(printf '%s\n' "$out" | grep '^variable ' | tr '\n' ' ')"
+  printf '%s\n' "$out" | grep -q '^sign-in ' && fail "the image holds a Gemini sign-in: $(printf '%s\n' "$out" | grep '^sign-in ' | tr '\n' ' ')"
+  [ "$(printf '%s\n' "$out" | grep '^etc-gemini ' | tr '\n' ' ')" = 'etc-gemini settings.json ' ] || fail "/etc/gemini-cli holds more than its settings: $(printf '%s\n' "$out" | grep '^etc-gemini ' | tr '\n' ' ')"
+  printf '%s\n' "$out" | grep -qx 'keys general.enableAutoUpdate general.enableAutoUpdateNotification privacy.usageStatisticsEnabled' ||
+    fail "the Gemini settings hold more than the three settings: $(printf '%s\n' "$out" | grep -E '^keys|Error' | head -2)"
+  docker run --rm --network none --user 0 --entrypoint /bin/bash "$IMG" -c \
+    'printf "%s\n" "$1" > /tmp/gl.toml; filter="$2"; mkdir -p /tmp/s && cp -a /usr/local/lib/node_modules/@google/gemini-cli /tmp/s/gemini-cli || exit 2
+     big="$(find /tmp/s -type f -size +20M)"; [ -z "$big" ] || { echo "beyond the scan size limit: $big"; exit 2; }
+     scan() { gitleaks dir /tmp/s --config /tmp/gl.toml --no-banner --redact --log-level error --max-target-megabytes 20 \
+       --report-format json --report-path /tmp/gl.json > /dev/null 2>&1; case $? in 0|1) ;; *) echo "gitleaks could not scan"; exit 2 ;; esac
+       python3 -c "$filter" /tmp/gl.json; }
+     scan || { echo "found in the Gemini CLI"; exit 1; }
+     f="$(grep -l OAUTH_CLIENT_SECRET /tmp/s/gemini-cli/bundle/chunk-*.js | head -1)"; [ -n "$f" ] || { echo "no chunk to plant in"; exit 2; }
+     t="gh""p_$(echo planted | sha256sum | cut -c1-36)"; h="$(echo planted-key | sha256sum | cut -c1-40)"
+     printf "\ntoken = \"%s\"\nprivateKey = \"%s\";\nOAUTH_CLIENT_SECRET = \"%s\"\n" "$t" "$h" "$h" >> "$f"
+     echo "token = \"$t\"" > /tmp/s/gemini-cli/planted.txt
+     scan > /tmp/out; rc=$?; cat /tmp/out
+     [ "$rc" = 1 ] && [ "$(grep -c " $f:" /tmp/out)" = 3 ] && grep -q " /tmp/s/gemini-cli/planted.txt:" /tmp/out && ! grep -q "$t\|$h" /tmp/out ||
+       { echo "the scan misses a planted token, or prints it"; exit 1; }' \
+    _ "$conf" "$(cat tests/scan_filter.py)" > "$TMP/gl" 2>&1 ||
+    fail "the Gemini CLI's files: $(tail -5 "$TMP/gl" | cut -c1-200)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret
+image_has_gemini; image_ade_current; no_keys_in_image
 [ "$FAILS" = 0 ] && echo ok
