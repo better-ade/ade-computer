@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret
-  image_has_gemini image_ade_current no_keys_in_image"
+  image_has_gemini image_ade_current no_keys_in_image image_browser_default"
 if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
   for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
@@ -278,7 +278,7 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
   [ "$FAILS" = "$f0" ] && pass; }
 
 # app_process <app>: what pgrep -f finds while that app runs (a function: bash 3.2 cannot parse a case in $(...))
-app_process() { case "$1" in code) echo /usr/share/code/code ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
+app_process() { case "$1" in code) echo /usr/share/code/code ;; brave) echo /opt/brave.com/brave/brave ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
 image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-test-desk2-$S" out arch app f
   arch="$(docker run --rm --entrypoint dpkg "$IMG" --print-architecture)"
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
@@ -325,22 +325,24 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q '^invalid' && fail "a .desktop file is not valid: $(printf '%s\n' "$out" | grep '^invalid')"
   [ "$(printf '%s\n' "$out" | grep -c '^valid ade-computer-')" -ge 5 ] || fail "fewer menu entries than the graphical apps"
   # on the running desktop: the launchers are on the Desktop and each graphical app starts as ade from its launcher
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave $([ "$arch" = amd64 ] && echo better-terminal); do
     f="/home/ade/Desktop/ade-computer-$app.desktop"
     docker exec "$d" test -x "$f" || { fail "no desktop launcher $f"; continue; }
     docker exec -d "$d" sh -c "exec \$(sed -n 's/^Exec=//p' '$f' | sed 's/ %[A-Za-z]//g') > /tmp/ade-computer/app-$app.log 2>&1"
   done
   sleep 25
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave $([ "$arch" = amd64 ] && echo better-terminal); do
     docker exec "$d" pgrep -u ade -f "$(app_process "$app")" > /dev/null ||
       fail "$app did not start on the desktop: $(docker exec "$d" tail -3 "/tmp/ade-computer/app-$app.log" 2> /dev/null)"
   done
   docker exec "$d" pgrep -u ade -fx 'bash /usr/local/bin/ade setup|/bin/bash /usr/local/bin/ade setup' > /dev/null || fail "Start here is not running ade setup"
-  # VS Code's sandbox: dropped exactly when this computer cannot make a user namespace
+  # VS Code's and Brave's sandbox: dropped exactly when this computer cannot make a user namespace
   if docker exec "$d" unshare -U true 2> /dev/null; then
     docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null && fail "VS Code runs without its sandbox where a user namespace works"
+    docker exec "$d" pgrep -u ade -f '/opt/brave.com/brave/brave .*--no-sandbox' > /dev/null && fail "Brave runs without its sandbox where a user namespace works"
   else
     docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null || fail "VS Code runs with a sandbox that cannot work here"
+    docker exec "$d" pgrep -u ade -f '/opt/brave.com/brave/brave .*--no-sandbox' > /dev/null || fail "Brave runs with a sandbox that cannot work here"
   fi
   health_is "$d" healthy 30 || fail "the desktop is not healthy with the apps open"
   [ "$FAILS" = "$f0" ] && pass; }
@@ -475,6 +477,34 @@ print("keys", " ".join(sorted(keys(json.load(open(sys.argv[1]))))))' 2>&1)"
     fail "the Gemini CLI's files: $(tail -5 "$TMP/gl" | cut -c1-200)"
   [ "$FAILS" = "$f0" ] && pass; }
 
+image_browser_default() { T=image_browser_default; local f0="$FAILS" out m
+  # PC7: Brave at its pin, its menu entry valid and running the wrapper; links (http, https, a web page) open in it;
+  # its usage pings off; nothing that would update it (no apt repository, no cron job)
+  out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
+    f=/usr/share/applications/ade-computer-brave.desktop
+    desktop-file-validate "$f" > /dev/null 2>&1 && echo valid
+    sed -n "s/^Exec=/exec /p" "$f"
+    brave --version 2>&1 | head -1 | sed "s/^/version /"
+    readlink -f "$(command -v brave)" | sed "s/^/path /"
+    for m in x-scheme-handler/http x-scheme-handler/https text/html; do echo "default $m $(xdg-mime query default "$m")"; done
+    echo "x-www-browser $(readlink -f /etc/alternatives/x-www-browser)"
+    python3 -c "import json; [print(\"policy\", k, json.dumps(v)) for k, v in json.load(open(\"/etc/brave/policies/managed/ade-computer.json\")).items()]"
+    ls /etc/apt/sources.list.d /etc/cron.daily 2> /dev/null | grep -i brave | sed "s/^/updater /"
+    ade-computer-apps | grep "^Brave: "' 2>&1)"
+  printf '%s\n' "$out" | grep -qx valid || fail "Brave's menu entry is missing or not valid: $(printf '%s\n' "$out" | head -3)"
+  printf '%s\n' "$out" | grep -qx 'exec /usr/local/bin/brave %U' || fail "Brave's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^exec')"
+  printf '%s\n' "$out" | grep -q "^version Brave Browser [0-9.]*$(pin BRAVE_VERSION | sed 's/\./\\./g')" || fail "brave is not $(pin BRAVE_VERSION): $(printf '%s\n' "$out" | grep '^version')"
+  printf '%s\n' "$out" | grep -qx 'path /usr/local/bin/brave' || fail "brave typed in a terminal is not the wrapper: $(printf '%s\n' "$out" | grep '^path')"
+  for m in x-scheme-handler/http x-scheme-handler/https text/html; do
+    printf '%s\n' "$out" | grep -qx "default $m ade-computer-brave.desktop" ||
+      fail "links of $m do not open in Brave: $(printf '%s\n' "$out" | grep "^default $m")"; done
+  printf '%s\n' "$out" | grep -qx 'x-www-browser /usr/local/bin/brave' || fail "x-www-browser is not the wrapper: $(printf '%s\n' "$out" | grep '^x-www-browser')"
+  for m in BraveP3AEnabled BraveStatsPingEnabled BraveWebDiscoveryEnabled MetricsReportingEnabled DefaultBrowserSettingEnabled; do
+    printf '%s\n' "$out" | grep -qx "policy $m false" || fail "Brave's policy $m is not false"; done
+  printf '%s\n' "$out" | grep -q '^updater ' && fail "something would update Brave: $(printf '%s\n' "$out" | grep '^updater ')"
+  printf '%s\n' "$out" | grep -qxF "Brave: installed (brave $(pin BRAVE_VERSION))" || fail "ade-computer-apps does not list Brave: $(printf '%s\n' "$out" | grep '^Brave')"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret
-image_has_gemini; image_ade_current; no_keys_in_image
+image_has_gemini; image_ade_current; no_keys_in_image; image_browser_default
 [ "$FAILS" = 0 ] && echo ok

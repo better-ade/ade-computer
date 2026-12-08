@@ -34,7 +34,10 @@ breaking change and needs a new major version.
   `ADE_NO_CLAUDE_UPDATE=1` in the image; no login), `gemini` (the Gemini CLI, pinned with npm's sha512 integrity; in
   the image `/etc/gemini-cli/settings.json` turns off its self-update, its update check and its usage statistics; no
   sign-in, no key),
-  `chromium` (Playwright's, headless or on the desktop), and the tools of `image/packages.txt` and `image/versions.env`.
+  `chromium` (Playwright's, for the agents, headless or on the desktop), `brave` (Brave, the desktop's browser, image
+  only: its release zip pinned in `image/versions.env`, in `/opt/brave.com/brave`; the default for links, through
+  `x-www-browser` and `/etc/xdg/mimeapps.list`; `/etc/brave/policies/managed/ade-computer.json` turns off its usage
+  pings and statistics and its default-browser check), and the tools of `image/packages.txt` and `image/versions.env`.
   `ade-computer-apps` lists the desktop apps and says which this architecture lacks.
 - **Secrets:** none in the image, its history or its build arguments (there are no build arguments). The Claude login
   and the Gemini sign-in are made inside a computer and live in its home volume.
@@ -43,8 +46,8 @@ breaking change and needs a new major version.
   `image/packages.txt` (sections `[tools]`, `[desktop]`) and `image/versions.env`, asks nothing, is safe to run again,
   and never removes a user (`ade` is uid 1000 when free, else the next free uid). A user `ade` it creates gets sudo
   without a password; an existing one keeps its rules. Image-only (`ADE_COMPUTER_IMAGE=1`): the container marker, the
-  `code` and `chromium` wrappers on PATH, `/etc/profile.d/ade-computer.sh`, `/etc/gemini-cli/settings.json`, the apps'
-  menu entries replaced, apt lists removed. A Node already in `/usr/local` on a plain machine is used, not replaced.
+  `code`, `chromium` and `brave` wrappers on PATH, Brave and its policies and link defaults,
+  `/etc/profile.d/ade-computer.sh`, `/etc/gemini-cli/settings.json`, the apps' menu entries replaced, apt lists removed. A Node already in `/usr/local` on a plain machine is used, not replaced.
 
 ## The launcher (PC2): `bin/ade-computer`
 - **Commands:** `up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`, `open <name>`,

@@ -15,7 +15,8 @@
 #              "Start here" launcher.
 # Building the image (ADE_COMPUTER_IMAGE=1, set by the Dockerfile only) adds what only the image may do: the base
 # image's user ubuntu gives up uid 1000 to ade; the container marker /etc/ade-computer-image; the apps' menu entries
-# replaced by ours; the code and chromium wrappers on PATH; /etc/profile.d/ade-computer.sh; the Gemini CLI's system
+# replaced by ours; Brave (the desktop's browser: in the menu, on the Desktop, where links open; its usage pings off);
+# the code, chromium and brave wrappers on PATH; /etc/profile.d/ade-computer.sh; the Gemini CLI's system
 # settings (/etc/gemini-cli/settings.json: no self-update, no usage statistics); the apt lists removed. On any other
 # machine no user is removed, an existing ade account keeps its sudo rules, a Node already in /usr/local is used rather
 # than replaced, apt lists and other packages' files are left alone. A user ade the script creates gets sudo without a
@@ -69,10 +70,10 @@ apt_local() { local pkg extra
   extra="$(apt-get install -s -q --no-install-recommends "$1" 2> /dev/null | awk '/^Inst / {print $2}' | grep -vx "$pkg" || true)"
   [ -z "$extra" ] || die "$pkg needs packages that are not in packages.txt: $(echo $extra)"
   apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$1"; }
-# entry <id> <name> <exec> <icon> <categories>: the menu entry /usr/share/applications/ade-computer-<id>.desktop (the
+# entry <id> <name> <exec> <icon> <categories> [mime types]: the menu entry /usr/share/applications/ade-computer-<id>.desktop (the
 # start script also puts a copy on the Desktop)
 entry() { local f="/usr/share/applications/ade-computer-$1.desktop"
-  printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$2" "Exec=$3" "Icon=$4" 'Terminal=false' "Categories=$5" > "$f"
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$2" "Exec=$3" "Icon=$4" 'Terminal=false' "Categories=$5" ${6:+"MimeType=$6"} > "$f"
   if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$f"; fi; }
 # hide <file>: a package's own menu entry, hidden where ours replaces it (image only)
 hide() { [ ! -f "$1" ] || desktop-file-edit --set-key=NoDisplay --set-value=true "$1"; }
@@ -150,6 +151,7 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "gemini-cli-$GEMINI_CLI_VERSION"; fi
   install -m 755 "$here/apps.sh" /usr/local/bin/ade-computer-apps
+  if [ "$IMAGE" = 1 ]; then install_brave "$t"; fi
   install_apps "$t"
   rm -rf "$t"
   # the marker an ADE computer has, in the image and on a plain machine: one line, the version
@@ -171,6 +173,24 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     chmod 644 /etc/gemini-cli/settings.json
   fi
   install_user
+}
+
+# install_brave <tmp>: Brave, the desktop's browser (image only: on a plain Ubuntu 24.04, AppArmor refuses the user
+# namespace its sandbox needs), before install_apps, which makes it the default. Its release zip, not its .deb: the
+# .deb needs brave-keyring, which only Brave's apt repository has, and the image adds no repository. Unpacked whole
+# into /opt/brave.com/brave; its libraries are Chromium's, already in packages.txt. Its cron job (which would add that
+# repository) is removed: the pin stays pinned. Then the brave wrapper on PATH, and its managed policies: no usage
+# pings or statistics (nothing about use leaves the computer without a yes), no default-browser check (the image makes
+# it the default). The policy names are in the pinned build's binary.
+install_brave() { local t="$1" d=/opt/brave.com/brave
+  if ! have "brave-$BRAVE_VERSION"; then
+    fetch "https://github.com/brave/brave-browser/releases/download/v${BRAVE_VERSION}/brave-browser-${BRAVE_VERSION}-linux-${ARCH}.zip" "$t/brave.zip" "$(sha BRAVE)"
+    rm -rf "$d"; install -d /opt/brave.com; unzip -q "$t/brave.zip" -d "$d"; rm -rf "$d/cron"; chmod -R a+rX "$d"
+    done_ "brave-$BRAVE_VERSION"; fi
+  install -m 755 "$here/brave.sh" /usr/local/bin/brave
+  install -d -m 755 /etc/brave/policies/managed
+  printf '%s\n' '{' '  "BraveP3AEnabled": false,' '  "BraveStatsPingEnabled": false,' '  "BraveWebDiscoveryEnabled": false,' \
+    '  "MetricsReportingEnabled": false,' '  "DefaultBrowserSettingEnabled": false' '}' > /etc/brave/policies/managed/ade-computer.json
 }
 
 install_apps() { local t="$1" before f
@@ -198,6 +218,7 @@ install_apps() { local t="$1" before f
   [ "$IMAGE" = 1 ] || return 0
   # the image's own menu entries (and desktop launchers), in place of the packages' own; VS Code goes through the code
   # wrapper (its sandbox only where a user namespace can be made) and uses no keyring (there is none)
+  entry brave "Brave" "/usr/local/bin/brave %U" /opt/brave.com/brave/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"
   entry code "Visual Studio Code" "/usr/local/bin/code --password-store=basic %F" vscode "Development;IDE;"
   entry putty "PuTTY" "putty" putty "Network;RemoteAccess;"
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
@@ -206,6 +227,11 @@ install_apps() { local t="$1" before f
   hide /usr/share/applications/code.desktop; hide /usr/share/applications/com.microsoft.VSCode.desktop
   hide /usr/share/applications/dbeaver-ce.desktop; hide "/usr/share/applications/Better Terminal.desktop"
   hide /usr/share/applications/putty.desktop; hide /usr/share/applications/sqlitebrowser.desktop
+  # links open in Brave: XFCE's helper and sensible-browser go through x-www-browser; xdg-mime reads mimeapps.list
+  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/brave 200
+  install -d /etc/xdg
+  printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=ade-computer-brave.desktop' \
+    'x-scheme-handler/https=ade-computer-brave.desktop' 'text/html=ade-computer-brave.desktop' > /etc/xdg/mimeapps.list
   update-desktop-database /usr/share/applications 2> /dev/null || true
 }
 
