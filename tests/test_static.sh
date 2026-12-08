@@ -68,8 +68,8 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   for n in $(grep -Eo '\$\(sha [A-Z_]+\)' "$I" | awk '{print $2}' | tr -d ')' | sort -u); do
     grep -Eq "^${n}_SHA256_amd64=" "$V" && grep -Eq "^${n}_SHA256_arm64=" "$V" || fail "sha $n has no pin for amd64 and arm64"; done
   [ "$(grep -Ec '^ *fetch ' "$I")" -ge 6 ] || fail "fewer downloads than the pinned tools (ade, install.sh, node, bun, gitleaks, claude)"
-  # npm installs name their version from versions.env (a package by name@version, or a checked tarball of that version)
-  bad="$(grep -E 'npm +(-[a-z-]+ +)*(install|i) ' $(build_files) | grep -Ev '@\$\{[A-Z_]+_VERSION\}|-\$\{[A-Z_]+_VERSION\}\.tgz"' || true)"
+  # npm installs name their version from versions.env
+  bad="$(grep -E 'npm +(-[a-z-]+ +)*(install|i) ' $(build_files) | grep -Ev '@\$\{[A-Z_]+_VERSION\}' || true)"
   [ -z "$bad" ] || fail "an npm install without a pinned version: $bad"
   [ "$FAILS" = "$f0" ] && pass; }
 
@@ -143,10 +143,10 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" bad f
 
 # PC6: today's ADE and the Gemini CLI. ade-cli, Claude Code and the ADE terminal are no older than PC6's pins (ade-cli
 # 0.2.22 has the provider setup and `ade keys`); every tool's version has its sha256 or, from npm, its integrity; the
-# Gemini CLI comes as the registry's tarball at the pin, checked against the pinned integrity before npm installs that
-# file; in the image its updater, its update check and its usage statistics are off, with the keys its docs give for
-# that version; the README and the CHANGELOG name the pins.
-pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck ik VER
+# Gemini CLI comes as the registry's tarball at the pin, checked against the pinned integrity (how it is then installed:
+# image_has_gemini below); in the image its updater, its update check and its usage statistics are off, with the keys
+# its docs give for that version; the README and the CHANGELOG name the pins.
+pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
   [ -f "$V" ] && [ -f "$I" ] || { fail "the image files are missing"; return; }
   VER="$(tr -d ' \n' < VERSION)"
   while read -r n floor; do
@@ -175,11 +175,9 @@ EOF
   grep -Eq '^integrity\(\) \{ python3 -c .*"sha512-" \+ base64\.b64encode\(hashlib\.sha512\(' "$I" || fail "install.sh has no integrity() that takes a file's sha512 as npm writes it"
   pk="$(grep -n 'npm pack .*--pack-destination "\$t/gemini" "@google/gemini-cli@\${GEMINI_CLI_VERSION}"' "$I" | head -1 | cut -d: -f1)"
   ck="$(grep -n '\[ "\$(integrity "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz")" = "\$GEMINI_CLI_INTEGRITY" \] ||' "$I" | head -1 | cut -d: -f1)"
-  ik="$(grep -n 'npm install -g --omit=optional --ignore-scripts --no-fund --no-audit "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz"' "$I" | head -1 | cut -d: -f1)"
   [ -n "$pk" ] || fail "the Gemini CLI's tarball is not fetched by npm at GEMINI_CLI_VERSION"
   [ -n "$ck" ] && grep -q 'does not match its pinned integrity' "$I" || fail "the Gemini CLI's tarball is not checked against GEMINI_CLI_INTEGRITY"
-  [ -n "$ik" ] || fail "npm does not install the checked tarball (global, without optional packages or install scripts)"
-  [ -n "$pk" ] && [ -n "$ck" ] && [ -n "$ik" ] && { [ "$pk" -lt "$ck" ] && [ "$ck" -lt "$ik" ] || fail "the Gemini CLI is installed before its tarball is checked"; }
+  [ -n "$pk" ] && [ -n "$ck" ] && { [ "$pk" -lt "$ck" ] || fail "the Gemini CLI's tarball is checked before it is fetched"; }
   # its settings: the system file (it overrides every user's and project's), image only, the keys of the pinned version's docs
   grep -q 'if \[ "\$IMAGE" = 1 \]' "$I" && sed -n '/^  if \[ "\$IMAGE" = 1 \]; then$/,/^  fi$/p' "$I" | grep -q '/etc/gemini-cli/settings\.json' ||
     fail "the Gemini CLI's settings are not written in the image-only part"
@@ -196,5 +194,31 @@ EOF
   grep -q 'Gemini CLI' README.md || fail "README does not say the image has the Gemini CLI"
   [ "$FAILS" = "$f0" ] && pass; }
 
-static_pins; static_arch; static_ci; install_script_alone; pins_current
+# image_has_gemini (static half; the real run is in test_image.sh): npm only fetches the Gemini CLI's tarball (npm pack)
+# and never installs it: npm install fetched keytar's and node-pty's native files from the registry, unpinned, even
+# with --omit=optional. The tarball is checked against the pinned integrity, unpacked with tar as it is, and its file
+# list is kept (/usr/local/share/ade-computer/gemini-cli.files) for the image test; gemini on PATH is its own bin.
+image_has_gemini() { T=image_has_gemini; local f0="$FAILS" bad block pk ck xk lk
+  [ -f "$I" ] || { fail "the image files are missing"; return; }
+  bad="$(cat $(build_files) | grep -E 'npm +(-[a-z-]+ +)*(install|i|ci)( |$)' | grep -i 'gemini' || true)"
+  [ -z "$bad" ] || fail "npm installs the Gemini CLI: $bad"
+  block="$(sed -n '/if ! have "gemini-cli-\$GEMINI_CLI_VERSION"; then$/,/done_ "gemini-cli-\$GEMINI_CLI_VERSION"; fi$/p' "$I")"
+  [ -n "$block" ] || { fail "install.sh has no Gemini CLI install behind have/done_ gemini-cli-\$GEMINI_CLI_VERSION"; return; }
+  # each command of the block (split at ; & |): the only npm commands are npm pack and npm cache clean
+  bad="$(printf '%s\n' "$block" | tr ';&|' '\n\n\n' | grep -E '(^|[[:space:](])npm ' | grep -Ev '^ *npm pack |^ *npm cache clean ' || true)"
+  [ -z "$bad" ] || fail "the Gemini CLI's install runs npm for more than npm pack and its cache: $bad"
+  pk="$(grep -n 'npm pack .*--pack-destination "\$t/gemini" "@google/gemini-cli@\${GEMINI_CLI_VERSION}"' "$I" | head -1 | cut -d: -f1)"
+  ck="$(grep -n '\[ "\$(integrity "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz")" = "\$GEMINI_CLI_INTEGRITY" \] ||' "$I" | head -1 | cut -d: -f1)"
+  xk="$(grep -n '^ *tar -xzf "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz" -C "\$p" --strip-components=1 --no-same-owner$' "$I" | head -1 | cut -d: -f1)"
+  lk="$(grep -n '^ *tar -tzf "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz" | .*> /usr/local/share/ade-computer/gemini-cli\.files$' "$I" | head -1 | cut -d: -f1)"
+  [ -n "$xk" ] || fail "the checked tarball is not unpacked with tar (tar -xzf ... -C \"\$p\" --strip-components=1 --no-same-owner)"
+  [ -n "$lk" ] || fail "the tarball's file list is not written to /usr/local/share/ade-computer/gemini-cli.files"
+  [ -n "$pk" ] && [ -n "$ck" ] && [ -n "$xk" ] && [ -n "$lk" ] && { [ "$pk" -lt "$ck" ] && [ "$ck" -lt "$xk" ] && [ "$xk" -lt "$lk" ] ||
+    fail "not in the order npm pack, the integrity check, tar -x, the file list (lines $pk $ck $xk $lk)"; }
+  printf '%s\n' "$block" | grep -q '^ *p=/usr/local/lib/node_modules/@google/gemini-cli; ' || fail "the Gemini CLI is not unpacked where npm puts a global package"
+  printf '%s\n' "$block" | grep -q 'ln -sf \.\./lib/node_modules/@google/gemini-cli/bundle/gemini\.js /usr/local/bin/gemini$' ||
+    fail "gemini on PATH is not the tarball's own bin (bundle/gemini.js)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini
 [ "$FAILS" = 0 ] && echo ok

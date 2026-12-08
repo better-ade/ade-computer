@@ -398,7 +398,7 @@ image_no_secret() { T=image_no_secret; local f0="$FAILS" x="ade-computer-test-sc
 
 # PC6: the Gemini CLI at its pin, on PATH for ade; its system settings (they override every user's and project's, at
 # the path the pinned bundle reads) turn its self-update, its update check and its usage statistics off; none of its
-# optional native packages is there (they would be fetched unpinned)
+# files is outside the pinned tarball's file list (nothing was fetched or compiled at install, e.g. keytar or node-pty)
 image_has_gemini() { T=image_has_gemini; local f0="$FAILS" out v
   v="$(pin GEMINI_CLI_VERSION)"
   out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
@@ -407,7 +407,8 @@ image_has_gemini() { T=image_has_gemini; local f0="$FAILS" out v
     echo "system-path ${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-unset}"
     p=/usr/local/lib/node_modules/@google/gemini-cli
     grep -rlqF "\"/etc/gemini-cli/settings.json\"" "$p/bundle" && echo "reads /etc/gemini-cli/settings.json"
-    find "$p" -name "*.node" | sed "s/^/native /"
+    [ -s /usr/local/share/ade-computer/gemini-cli.files ] && echo "has file list"
+    find "$p" ! -type d -printf "%P\n" | LC_ALL=C sort | LC_ALL=C comm -23 - /usr/local/share/ade-computer/gemini-cli.files | sed "s/^/extra /"
     stat -c "mode %a %U" /etc/gemini-cli/settings.json
     python3 -c "$1" /etc/gemini-cli/settings.json' _ 'import json, sys
 d = json.load(open(sys.argv[1])); g = d.get("general", {}); p = d.get("privacy", {})
@@ -419,7 +420,8 @@ print("settings", g.get("enableAutoUpdate"), g.get("enableAutoUpdateNotification
   printf '%s\n' "$out" | grep -qx 'reads /etc/gemini-cli/settings.json' || fail "the Gemini CLI $v does not read /etc/gemini-cli/settings.json"
   printf '%s\n' "$out" | grep -qx 'mode 644 root' || fail "the settings are not root's, readable by all: $(printf '%s\n' "$out" | grep '^mode')"
   printf '%s\n' "$out" | grep -qx 'settings False False False' || fail "auto-update, the update check or usage statistics are not off: $(printf '%s\n' "$out" | grep -E '^settings|Error' | head -2)"
-  printf '%s\n' "$out" | grep -q '^native ' && fail "an optional native package is installed: $(printf '%s\n' "$out" | grep '^native ' | tr '\n' ' ')"
+  printf '%s\n' "$out" | grep -qx 'has file list' || fail "the pinned tarball's file list is missing"
+  printf '%s\n' "$out" | grep -q '^extra ' && fail "files outside the pinned tarball are installed: $(printf '%s\n' "$out" | grep '^extra ' | head -5 | tr '\n' ' ')"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # PC6: ade, Claude Code and the ADE terminal (amd64) report PC6's pins themselves

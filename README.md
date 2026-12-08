@@ -56,9 +56,9 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. No login is in the image: sign in inside the
   computer; the login stays in that computer's home volume.
 - **Gemini CLI** (`gemini`, Google's `@google/gemini-cli`) at a pinned version: the registry's tarball, checked against
-  the pinned integrity before npm installs it, without its optional native packages. Its system settings
-  (`/etc/gemini-cli/settings.json`) turn off its self-update, its update check and its usage statistics. No sign-in or
-  key is in the image: sign in inside the computer.
+  the pinned integrity, then unpacked as it is: npm does not install it, since its optional native packages would come
+  unpinned from the registry. Its system settings (`/etc/gemini-cli/settings.json`) turn off its self-update, its
+  update check and its usage statistics. No sign-in or key is in the image: sign in inside the computer.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
 - **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
   desktop.

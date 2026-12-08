@@ -5,8 +5,9 @@
 - Current ADE (PC6): `ade` from ade-cli's release v0.2.22, Claude Code 2.1.332 (the stable channel's release), the ADE
   terminal 0.33.1.
 - The Gemini CLI (`gemini`, `@google/gemini-cli` 0.72.1): the registry's tarball, checked against its pinned sha512
-  integrity before npm installs it, without its optional native packages. In the image its self-update, its update
-  check and its usage statistics are off (`/etc/gemini-cli/settings.json`). No sign-in or key is in the image.
+  integrity, then unpacked as it is: npm does not install it, since its optional native packages would come unpinned.
+  In the image its self-update, its update check and its usage statistics are off (`/etc/gemini-cli/settings.json`).
+  No sign-in or key is in the image.
 
 ## 0.1.0
 

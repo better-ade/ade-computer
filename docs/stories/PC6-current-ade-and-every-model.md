@@ -46,3 +46,16 @@ Rebuild the running computers (`demo`, `fresh`) on the new image. Their home fol
 ## Out of scope
 Other engines (Codex, Ollama), a key store other than the hub's file store (`pass` setup), and signing in to any
 provider inside the image.
+
+## Fix round, 2026-12-08
+The owner picked A on 2026-12-08 ("pick A"). PR #7's CI failed in image_has_gemini: `npm install -g --omit=optional`
+of the checked tarball still fetched keytar's and node-pty's native files from the registry, unpinned (the CI image
+held `node_modules/@github/keytar/...` and `node_modules/@lydell/node-pty-linux-x64/pty.node`). The pinned 0.72.1
+tarball is 473 files (LICENSE, README.md, package.json, bundle/), with no dependencies and no scripts, so npm no
+longer installs it. `image/install.sh` now runs `npm pack`, checks the pinned integrity, unpacks the tarball with tar
+into `/usr/local/lib/node_modules/@google/gemini-cli`, links `/usr/local/bin/gemini` to its `bundle/gemini.js`, and
+keeps its file list in `/usr/local/share/ade-computer/gemini-cli.files`. image_has_gemini (test_image) now fails on any
+file there that is outside that list, or on a missing list, rather than only on `*.node` files. A static half of
+image_has_gemini (test_static) holds the rule without Docker: no npm install or npm ci of the Gemini CLI, and npm pack,
+the integrity check, tar -x and the file list, in that order. The story's "the same way the Playwright MCP is
+installed (npm, global ...)" now reads: fetched by npm pack, checked, unpacked where npm puts a global package.

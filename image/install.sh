@@ -80,7 +80,7 @@ hide() { [ ! -f "$1" ] || desktop-file-edit --set-key=NoDisplay --set-value=true
 install_tools() {
   # shellcheck source=/dev/null
   . "$here/versions.env"
-  local t; t="$(mktemp -d)"
+  local t p; t="$(mktemp -d)"
   apt_install tools
   # bat is batcat on Ubuntu; ade looks for both, people type bat
   [ -e /usr/local/bin/bat ] || ln -s /usr/bin/batcat /usr/local/bin/bat
@@ -134,15 +134,19 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; fi
   # the Gemini CLI: the registry's tarball at the pin (npm pack writes it as published), checked against the pinned
-  # integrity before npm installs that file, for every user. Its optional packages are left out (keytar's and
-  # node-pty's native builds are fetched or compiled unpinned; without them it keeps its sign-in in a file and runs
-  # commands without a pty). No sign-in and no key are here.
+  # integrity, then unpacked as it is, for every user. It has no dependencies; its optional ones (keytar, node-pty)
+  # would come from the registry unpinned (npm fetched them even with --omit=optional), so npm does not install it.
+  # Without them it keeps its sign-in in a file and runs commands without a pty. Its file list is kept for the image
+  # test. No sign-in and no key are here.
   if ! have "gemini-cli-$GEMINI_CLI_VERSION"; then
     mkdir -p "$t/gemini"
     npm pack --loglevel=warn --pack-destination "$t/gemini" "@google/gemini-cli@${GEMINI_CLI_VERSION}" > /dev/null
     [ "$(integrity "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz")" = "$GEMINI_CLI_INTEGRITY" ] ||
       { rm -rf "$t/gemini"; die "@google/gemini-cli@$GEMINI_CLI_VERSION does not match its pinned integrity"; }
-    npm install -g --omit=optional --ignore-scripts --no-fund --no-audit "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz"
+    p=/usr/local/lib/node_modules/@google/gemini-cli; rm -rf "$p"; install -d "$p" /usr/local/share/ade-computer
+    tar -xzf "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz" -C "$p" --strip-components=1 --no-same-owner
+    tar -tzf "$t/gemini/google-gemini-cli-${GEMINI_CLI_VERSION}.tgz" | sed -n 's|^package/||p' | LC_ALL=C sort > /usr/local/share/ade-computer/gemini-cli.files
+    chmod -R a+rX "$p"; chmod 755 "$p/bundle/gemini.js"; ln -sf ../lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "gemini-cli-$GEMINI_CLI_VERSION"; fi
   install -m 755 "$here/apps.sh" /usr/local/bin/ade-computer-apps
