@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - The ADE terminal 0.34.0 (PC8), on amd64: a click on a file in Code trail pops it out, and the pop-out reads the
   file in its language, with changes side by side. arm64 still has none: 0.34.0's Linux arm64 build failed.
