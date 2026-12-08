@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - The ADE terminal 0.34.1 (PC12) on arm64 too: an Apple Silicon Mac's computer has it. Each architecture's `.deb` is
   pinned by its own sha256.
