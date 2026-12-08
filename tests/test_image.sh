@@ -279,8 +279,7 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
 
 # app_process <app>: what pgrep -f finds while that app runs (a function: bash 3.2 cannot parse a case in $(...))
 app_process() { case "$1" in code) echo /usr/share/code/code ;; brave) echo /opt/brave.com/brave/brave ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
-image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-test-desk2-$S" out arch app f
-  arch="$(docker run --rm --entrypoint dpkg "$IMG" --print-architecture)"
+image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-test-desk2-$S" out app f
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
     code --version 2>&1 | head -1 | sed "s/^/code /"
     sed -n "s/^Exec=/code-exec /p" /usr/share/applications/ade-computer-code.desktop
@@ -313,25 +312,20 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q '^psql psql (PostgreSQL)' || fail "psql does not run"
   printf '%s\n' "$out" | grep -Eq '^mysql mysql +Ver' || fail "mysql does not run"
   printf '%s\n' "$out" | grep -Eq '^sqlite3 3\.' || fail "sqlite3 does not run"
-  if [ "$arch" = amd64 ]; then
-    printf '%s\n' "$out" | grep -q "^ade-terminal $(pin ADE_TERMINAL_VERSION)" && printf '%s\n' "$out" | grep -q '^ade-terminal there' ||
-      fail "the ADE terminal $(pin ADE_TERMINAL_VERSION) is not there on amd64"
-    printf '%s\n' "$out" | grep -q '^ADE terminal: installed (better-terminal ' || fail "ade-computer-apps does not list the ADE terminal"
-  else
-    printf '%s\n' "$out" | grep -q '^ade-terminal' && fail "an ADE terminal is there on $arch, which has no build of it"
-    printf '%s\n' "$out" | grep -q "^ADE terminal: not on $arch: better-ade/ade-terminal has no Linux $arch build" ||
-      fail "on $arch the image does not say it has no ADE terminal: $(printf '%s\n' "$out" | grep -i 'ade terminal')"
-  fi
+  # PC12: the ADE terminal on every architecture
+  printf '%s\n' "$out" | grep -q "^ade-terminal $(pin ADE_TERMINAL_VERSION)" && printf '%s\n' "$out" | grep -q '^ade-terminal there' ||
+    fail "the ADE terminal $(pin ADE_TERMINAL_VERSION) is not there"
+  printf '%s\n' "$out" | grep -q '^ADE terminal: installed (better-terminal ' || fail "ade-computer-apps does not list the ADE terminal: $(printf '%s\n' "$out" | grep '^ADE terminal')"
   printf '%s\n' "$out" | grep -q '^invalid' && fail "a .desktop file is not valid: $(printf '%s\n' "$out" | grep '^invalid')"
   [ "$(printf '%s\n' "$out" | grep -c '^valid ade-computer-')" -ge 5 ] || fail "fewer menu entries than the graphical apps"
   # on the running desktop: the launchers are on the Desktop and each graphical app starts as ade from its launcher
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave better-terminal; do
     f="/home/ade/Desktop/ade-computer-$app.desktop"
     docker exec "$d" test -x "$f" || { fail "no desktop launcher $f"; continue; }
     docker exec -d "$d" sh -c "exec \$(sed -n 's/^Exec=//p' '$f' | sed 's/ %[A-Za-z]//g') > /tmp/ade-computer/app-$app.log 2>&1"
   done
   sleep 25
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave $([ "$arch" = amd64 ] && echo better-terminal); do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave better-terminal; do
     docker exec "$d" pgrep -u ade -f "$(app_process "$app")" > /dev/null ||
       fail "$app did not start on the desktop: $(docker exec "$d" tail -3 "/tmp/ade-computer/app-$app.log" 2> /dev/null)"
   done
@@ -426,7 +420,7 @@ print("settings", g.get("enableAutoUpdate"), g.get("enableAutoUpdateNotification
   printf '%s\n' "$out" | grep -q '^extra ' && fail "files outside the pinned tarball are installed: $(printf '%s\n' "$out" | grep '^extra ' | head -5 | tr '\n' ' ')"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# PC6: ade, Claude Code and the ADE terminal (amd64) report PC6's pins themselves
+# PC6: ade, Claude Code and the ADE terminal report PC6's pins themselves (the ADE terminal on every architecture, PC12)
 image_ade_current() { T=image_ade_current; local f0="$FAILS" out
   out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
     echo "arch $(dpkg --print-architecture)"; ade version 2>&1 | sed "s/^/ade-says /"
@@ -434,9 +428,8 @@ image_ade_current() { T=image_ade_current; local f0="$FAILS" out
     dpkg-query -W -f "terminal-says \${Version}\n" better-terminal 2> /dev/null' 2>&1)"
   printf '%s\n' "$out" | grep -qx "ade-says ade $(pin ADE_CLI_VERSION)" || fail "ade is not $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep '^ade-says')"
   printf '%s\n' "$out" | grep -q "^claude-says $(pin CLAUDE_VERSION) " || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude-says')"
-  if printf '%s\n' "$out" | grep -qx 'arch amd64'; then
-    printf '%s\n' "$out" | grep -qx "terminal-says $(pin ADE_TERMINAL_VERSION)" || fail "the ADE terminal is not $(pin ADE_TERMINAL_VERSION): $(printf '%s\n' "$out" | grep '^terminal-says')"
-  else printf '%s\n' "$out" | grep -q '^terminal-says' && fail "an ADE terminal is there on an architecture it has no build for"; fi
+  printf '%s\n' "$out" | grep -qx "terminal-says $(pin ADE_TERMINAL_VERSION)" ||
+    fail "the ADE terminal on $(printf '%s\n' "$out" | sed -n 's/^arch //p') is not $(pin ADE_TERMINAL_VERSION): $(printf '%s\n' "$out" | grep '^terminal-says')"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # PC6: no provider key and no Gemini credential in the image: no key-shaped variable in the image's shell or ade's login

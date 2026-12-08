@@ -7,8 +7,8 @@
 #   --tools    everything but the desktop: the [tools] packages of packages.txt (Ubuntu's versions, named, no
 #              recommended packages); each pinned tool of versions.env from its publisher over https, checked against
 #              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium) or,
-#              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VS Code, DBeaver, the ADE terminal
-#              on amd64, PuTTY, DB Browser for SQLite, psql, mysql, sqlite3); the marker /etc/ade-computer (the
+#              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VS Code, DBeaver, the ADE terminal,
+#              PuTTY, DB Browser for SQLite, psql, mysql, sqlite3); the marker /etc/ade-computer (the
 #              version); the user ade. Nothing in it assumes a container.
 #   --desktop  the [desktop] packages (XFCE, Xvfb, x11vnc, noVNC, websockify, tini) and the computer's own scripts:
 #              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal, and the
@@ -210,11 +210,10 @@ install_apps() { local t="$1" before f
     fetch "https://github.com/dbeaver/dbeaver/releases/download/${DBEAVER_VERSION}/dbeaver-ce-${DBEAVER_VERSION}-linux-${DBEAVER_ARCH}.deb" "$t/dbeaver.deb" "$(sha DBEAVER)"
     apt_local "$t/dbeaver.deb"; done_ "dbeaver-$DBEAVER_VERSION"; fi
   [ -e /usr/bin/dbeaver ] || [ -e /usr/local/bin/dbeaver ] || ln -s /usr/share/dbeaver-ce/dbeaver /usr/local/bin/dbeaver
-  # the ADE terminal: amd64 only (its release has no Linux arm64 build); ade-computer-apps says so on arm64
-  if [ "$ARCH" = amd64 ] && ! have "ade-terminal-$ADE_TERMINAL_VERSION"; then
-    fetch "https://github.com/better-ade/ade-terminal/releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_amd64.deb" "$t/ade-terminal.deb" "$ADE_TERMINAL_SHA256"
+  # the ADE terminal, from its release's .deb for this architecture
+  if ! have "ade-terminal-$ADE_TERMINAL_VERSION"; then
+    fetch "https://github.com/better-ade/ade-terminal/releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_${ARCH}.deb" "$t/ade-terminal.deb" "$(sha ADE_TERMINAL)"
     apt_local "$t/ade-terminal.deb"; done_ "ade-terminal-$ADE_TERMINAL_VERSION"; fi
-  [ "$ARCH" = amd64 ] || say "the ADE terminal is not installed: better-ade/ade-terminal has no Linux $ARCH build"
   [ "$IMAGE" = 1 ] || return 0
   # the image's own menu entries (and desktop launchers), in place of the packages' own; VS Code goes through the code
   # wrapper (its sandbox only where a user namespace can be made) and uses no keyring (there is none)
@@ -223,7 +222,7 @@ install_apps() { local t="$1" before f
   entry putty "PuTTY" "putty" putty "Network;RemoteAccess;"
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
   entry sqlitebrowser "DB Browser for SQLite" "sqlitebrowser %f" sqlitebrowser "Development;Database;"
-  [ "$ARCH" != amd64 ] || entry better-terminal "ADE terminal" "better-terminal" better-terminal "System;TerminalEmulator;"
+  entry better-terminal "ADE terminal" "better-terminal" better-terminal "System;TerminalEmulator;"
   hide /usr/share/applications/code.desktop; hide /usr/share/applications/com.microsoft.VSCode.desktop
   hide /usr/share/applications/dbeaver-ce.desktop; hide "/usr/share/applications/Better Terminal.desktop"
   hide /usr/share/applications/putty.desktop; hide /usr/share/applications/sqlitebrowser.desktop
