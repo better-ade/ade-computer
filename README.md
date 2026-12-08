@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.0`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
+Status: version `0.1.1`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
 See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
@@ -14,7 +14,7 @@ the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; 
 
 | Part | What it is |
 |---|---|
-| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
+| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, the Gemini CLI, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
 | **Launcher** | `bin/ade-computer up <name>` starts a computer, per project or per task; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
 
 A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
@@ -46,15 +46,19 @@ only when the desktop and noVNC both answer.
 
 Every download is pinned: apt packages are named in `image/packages.txt` (Ubuntu 24.04's own versions, by name, not
 pinned to a version), everything else is in `image/versions.env`, downloaded over https from its publisher and checked
-against a sha256 before use. One download has no published hash: the Chromium build that Playwright fetches for the
-pinned Playwright MCP.
+against a sha256 before use (the Gemini CLI, from npm, against the registry's sha512 integrity). One download has no
+published hash: the Chromium build that Playwright fetches for the pinned Playwright MCP.
 
-- **ADE:** `ade` from ade-cli's release v0.2.2, checked against the pinned sha256 and against the one that release's
+- **ADE:** `ade` from ade-cli's release v0.2.22, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
 - **Claude Code** at a pinned version, with its own updater off and ade's daily `claude update` off
   (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. No login is in the image: sign in inside the
   computer; the login stays in that computer's home volume.
+- **Gemini CLI** (`gemini`, Google's `@google/gemini-cli`) at a pinned version: the registry's tarball, checked against
+  the pinned integrity before npm installs it, without its optional native packages. Its system settings
+  (`/etc/gemini-cli/settings.json`) turn off its self-update, its update check and its usage statistics. No sign-in or
+  key is in the image: sign in inside the computer.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
 - **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
   desktop.
@@ -99,7 +103,7 @@ The whole installation is one script. On a plain Ubuntu 24.04 machine (a cloud d
 VNC, for example), as root:
 
 ```
-sudo bash image/install.sh --tools      # ade, Claude Code, the tools, the desktop apps, the user ade
+sudo bash image/install.sh --tools      # ade, Claude Code, the Gemini CLI, the tools, the desktop apps, the user ade
 sudo bash image/install.sh --desktop    # only where there is no desktop: XFCE, x11vnc, noVNC, the start script
 ```
 
@@ -107,7 +111,7 @@ It asks nothing and is safe to run again; a second run needs no network. **It cr
 password** when there is none (an `ade` account that already exists keeps its own sudo rules). It never removes a user:
 where uid 1000 is taken, `ade` gets the next free uid. It leaves the machine's other things alone: a Node already in
 `/usr/local` is used, not replaced; apt lists, other packages' apt sources and their menu entries stay as they are; no
-login-wide settings or wrappers are added (those are image-only). On such a machine the desktop listens on
+login-wide settings or wrappers are added (those are image-only, the Gemini CLI's settings too). On such a machine the desktop listens on
 `127.0.0.1:6080` only: reach it through an SSH tunnel (`ssh -N -L 6080:127.0.0.1:6080 <you>@<machine>`, then
 `http://localhost:6080`).
 
@@ -119,7 +123,7 @@ package (it never changes the package's visibility). To pull it, sign in to the 
 
 ```
 docker login ghcr.io -u <your GitHub user>
-docker pull ghcr.io/better-ade/ade-computer:0.1.0
+docker pull ghcr.io/better-ade/ade-computer:0.1.1
 ```
 
 ## The launcher

@@ -31,18 +31,20 @@ breaking change and needs a new major version.
 - **Marker:** `/etc/ade-computer`, one line: the version (this repo's `VERSION`). Written by `install.sh --tools` in the
   image and on a plain machine alike, so `ade` can tell it runs in an ADE Computer.
 - **Inside:** `ade` (ade-cli release pinned in `image/versions.env`), `claude` (pinned; `DISABLE_AUTOUPDATER=1` and
-  `ADE_NO_CLAUDE_UPDATE=1` in the image; no login),
+  `ADE_NO_CLAUDE_UPDATE=1` in the image; no login), `gemini` (the Gemini CLI, pinned with npm's sha512 integrity; in
+  the image `/etc/gemini-cli/settings.json` turns off its self-update, its update check and its usage statistics; no
+  sign-in, no key),
   `chromium` (Playwright's, headless or on the desktop), and the tools of `image/packages.txt` and `image/versions.env`.
   `ade-computer-apps` lists the desktop apps and says which this architecture lacks.
 - **Secrets:** none in the image, its history or its build arguments (there are no build arguments). The Claude login
-  is made inside a computer and lives in its home volume.
+  and the Gemini sign-in are made inside a computer and live in its home volume.
 - **Installing without Docker:** another driver (a plain Ubuntu 24.04 machine, a cloud desktop) installs with
   `sudo bash image/install.sh --tools`, and `--desktop` only where the machine has no desktop of its own. It reads
   `image/packages.txt` (sections `[tools]`, `[desktop]`) and `image/versions.env`, asks nothing, is safe to run again,
   and never removes a user (`ade` is uid 1000 when free, else the next free uid). A user `ade` it creates gets sudo
   without a password; an existing one keeps its rules. Image-only (`ADE_COMPUTER_IMAGE=1`): the container marker, the
-  `code` and `chromium` wrappers on PATH, `/etc/profile.d/ade-computer.sh`, the apps' menu entries replaced, apt lists
-  removed. A Node already in `/usr/local` on a plain machine is used, not replaced.
+  `code` and `chromium` wrappers on PATH, `/etc/profile.d/ade-computer.sh`, `/etc/gemini-cli/settings.json`, the apps'
+  menu entries replaced, apt lists removed. A Node already in `/usr/local` on a plain machine is used, not replaced.
 
 ## The launcher (PC2): `bin/ade-computer`
 - **Commands:** `up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`, `open <name>`,

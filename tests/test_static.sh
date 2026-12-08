@@ -9,6 +9,9 @@ pass() { echo "ok   $T"; }
 D=image/Dockerfile; P=image/packages.txt; V=image/versions.env; I=image/install.sh
 # the files that make the image (what a download or an apt install could hide in)
 build_files() { echo "$D $I"; ls image/*.sh 2> /dev/null | grep -v "^$I\$"; }
+pin() { sed -n "s/^$1=//p" "$V"; }
+# older <a> <b>: version a (x.y.z) is older than version b
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]; }
 
 static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   for f in "$D" "$P" "$V" "$I"; do [ -f "$f" ] || { fail "$f is missing"; return; }; done
@@ -33,11 +36,12 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
     fail "PKGS is not read from packages.txt"
   for n in tools desktop; do grep -qx "# \[$n\]" "$P" || fail "packages.txt has no [$n] section"; done
   grep -Eq -- '--with-deps|install-deps' $(build_files) && fail "Playwright installs its own apt packages (--with-deps / install-deps)"
-  # versions.env: NAME=value lines only; each tool's version; every sha256 is 64 hex
-  bad="$(grep -Ev '^(#.*)?$' "$V" | grep -Ev '^[A-Z][A-Z0-9_]*(_amd64|_arm64)?=[A-Za-z0-9.@/:_-]+$' || true)"
+  # versions.env: NAME=value lines only (an npm integrity, sha512-<base64>, may hold + and =); each tool's version;
+  # every sha256 is 64 hex
+  bad="$(grep -Ev '^(#.*)?$' "$V" | grep -Ev '^[A-Z][A-Z0-9_]*(_amd64|_arm64)?=[A-Za-z0-9.@/:_-]+$|^[A-Z][A-Z0-9_]*_INTEGRITY=sha512-[A-Za-z0-9+/]+={0,2}$' || true)"
   [ -z "$bad" ] || fail "versions.env has a line that is not NAME=value: $bad"
   for n in UBUNTU_DIGEST ADE_COMPUTER_VERSION ADE_CLI_VERSION ADE_CLI_SHA256 ADE_CLI_RELEASE_SHA256 ADE_CLI_INSTALL_SHA256 CLAUDE_VERSION NODE_VERSION BUN_VERSION \
-           GITLEAKS_VERSION PLAYWRIGHT_MCP_VERSION; do
+           GITLEAKS_VERSION PLAYWRIGHT_MCP_VERSION GEMINI_CLI_VERSION GEMINI_CLI_INTEGRITY ADE_TERMINAL_VERSION ADE_TERMINAL_SHA256; do
     grep -q "^$n=" "$V" || fail "versions.env has no $n"; done
   # ade-cli: a release tag, its ade checked against its release.json too; the marker's version is this repo's
   grep -Eq '^ADE_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$V" || fail "ADE_CLI_VERSION is not a release version"
@@ -64,8 +68,8 @@ static_pins() { T=static_pins; local n=0 f bad line f0="$FAILS"
   for n in $(grep -Eo '\$\(sha [A-Z_]+\)' "$I" | awk '{print $2}' | tr -d ')' | sort -u); do
     grep -Eq "^${n}_SHA256_amd64=" "$V" && grep -Eq "^${n}_SHA256_arm64=" "$V" || fail "sha $n has no pin for amd64 and arm64"; done
   [ "$(grep -Ec '^ *fetch ' "$I")" -ge 6 ] || fail "fewer downloads than the pinned tools (ade, install.sh, node, bun, gitleaks, claude)"
-  # npm installs name their version from versions.env
-  bad="$(grep -E 'npm +(-[a-z-]+ +)*(install|i) ' $(build_files) | grep -Ev '@\$\{[A-Z_]+_VERSION\}' || true)"
+  # npm installs name their version from versions.env (a package by name@version, or a checked tarball of that version)
+  bad="$(grep -E 'npm +(-[a-z-]+ +)*(install|i) ' $(build_files) | grep -Ev '@\$\{[A-Z_]+_VERSION\}|-\$\{[A-Z_]+_VERSION\}\.tgz"' || true)"
   [ -z "$bad" ] || fail "an npm install without a pinned version: $bad"
   [ "$FAILS" = "$f0" ] && pass; }
 
@@ -137,5 +141,60 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" bad f
   grep -E 'userdel' "$I" | grep -qv '\[ "\$IMAGE" = 1 \]' && fail "install.sh can remove a user outside the image build"
   [ "$FAILS" = "$f0" ] && pass; }
 
-static_pins; static_arch; static_ci; install_script_alone
+# PC6: today's ADE and the Gemini CLI. ade-cli, Claude Code and the ADE terminal are no older than PC6's pins (ade-cli
+# 0.2.22 has the provider setup and `ade keys`); every tool's version has its sha256 or, from npm, its integrity; the
+# Gemini CLI comes as the registry's tarball at the pin, checked against the pinned integrity before npm installs that
+# file; in the image its updater, its update check and its usage statistics are off, with the keys its docs give for
+# that version; the README and the CHANGELOG name the pins.
+pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck ik VER
+  [ -f "$V" ] && [ -f "$I" ] || { fail "the image files are missing"; return; }
+  VER="$(tr -d ' \n' < VERSION)"
+  while read -r n floor; do
+    v="$(pin "$n")"
+    printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { fail "$n is not a release version: '$v'"; continue; }
+    ! older "$v" "$floor" || fail "$n is $v, older than $floor"
+  done <<'EOF'
+ADE_CLI_VERSION 0.2.22
+CLAUDE_VERSION 2.1.332
+ADE_TERMINAL_VERSION 0.33.1
+ADE_COMPUTER_VERSION 0.1.1
+EOF
+  # every tool's version has its hash (this repo's own version has none; the Playwright MCP is checked by npm against
+  # the registry only, as PC1 made it)
+  for n in $(grep -Eo '^[A-Z0-9_]+_VERSION=' "$V" | sed 's/_VERSION=$//'); do
+    case "$n" in ADE_COMPUTER|PLAYWRIGHT_MCP) continue ;; esac
+    grep -Eq "^${n}_(SHA256|SHA256_amd64|INTEGRITY)=" "$V" || fail "$n has a version but no sha256 or integrity"; done
+  grep -Eq '^ADE_TERMINAL_SHA256=[0-9a-f]{64}$' "$V" || fail "ADE_TERMINAL_SHA256 is not a sha256"
+  for n in amd64 arm64; do grep -Eq "^CLAUDE_SHA256_$n=[0-9a-f]{64}\$" "$V" || fail "CLAUDE_SHA256_$n is not a sha256"; done
+  # the ADE terminal's file name in its release, at the pin
+  grep -qF 'releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_amd64.deb" "$t/ade-terminal.deb" "$ADE_TERMINAL_SHA256"' "$I" ||
+    fail "the ADE terminal is not fetched as Better.Terminal_<version>_amd64.deb with its sha256"
+  # the Gemini CLI: an exact version and npm's sha512 integrity
+  grep -Eq '^GEMINI_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$V" || fail "GEMINI_CLI_VERSION is not an exact release version"
+  grep -Eq '^GEMINI_CLI_INTEGRITY=sha512-[A-Za-z0-9+/]{86}==$' "$V" || fail "GEMINI_CLI_INTEGRITY is not npm's sha512 integrity"
+  grep -Eq '^integrity\(\) \{ python3 -c .*"sha512-" \+ base64\.b64encode\(hashlib\.sha512\(' "$I" || fail "install.sh has no integrity() that takes a file's sha512 as npm writes it"
+  pk="$(grep -n 'npm pack .*--pack-destination "\$t/gemini" "@google/gemini-cli@\${GEMINI_CLI_VERSION}"' "$I" | head -1 | cut -d: -f1)"
+  ck="$(grep -n '\[ "\$(integrity "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz")" = "\$GEMINI_CLI_INTEGRITY" \] ||' "$I" | head -1 | cut -d: -f1)"
+  ik="$(grep -n 'npm install -g --omit=optional --ignore-scripts --no-fund --no-audit "\$t/gemini/google-gemini-cli-\${GEMINI_CLI_VERSION}\.tgz"' "$I" | head -1 | cut -d: -f1)"
+  [ -n "$pk" ] || fail "the Gemini CLI's tarball is not fetched by npm at GEMINI_CLI_VERSION"
+  [ -n "$ck" ] && grep -q 'does not match its pinned integrity' "$I" || fail "the Gemini CLI's tarball is not checked against GEMINI_CLI_INTEGRITY"
+  [ -n "$ik" ] || fail "npm does not install the checked tarball (global, without optional packages or install scripts)"
+  [ -n "$pk" ] && [ -n "$ck" ] && [ -n "$ik" ] && { [ "$pk" -lt "$ck" ] && [ "$ck" -lt "$ik" ] || fail "the Gemini CLI is installed before its tarball is checked"; }
+  # its settings: the system file (it overrides every user's and project's), image only, the keys of the pinned version's docs
+  grep -q 'if \[ "\$IMAGE" = 1 \]' "$I" && sed -n '/^  if \[ "\$IMAGE" = 1 \]; then$/,/^  fi$/p' "$I" | grep -q '/etc/gemini-cli/settings\.json' ||
+    fail "the Gemini CLI's settings are not written in the image-only part"
+  for n in '"enableAutoUpdate": false' '"enableAutoUpdateNotification": false' '"usageStatisticsEnabled": false'; do
+    grep -q "$n" "$I" || fail "the Gemini CLI's settings lack $n"; done
+  grep -q "github.com/google-gemini/gemini-cli/blob/v$(pin GEMINI_CLI_VERSION)/docs/reference/configuration.md" "$I" ||
+    fail "install.sh does not name the configuration docs of Gemini CLI v$(pin GEMINI_CLI_VERSION)"
+  # the version, and the docs naming the pins
+  grep -q "^## $VER\$" CHANGELOG.md || fail "CHANGELOG.md has no entry for $VER"
+  grep -q "^Status: version \`$VER\`" README.md || fail "README's status does not name version $VER"
+  bad="$(grep -Eo 'ade-computer:[0-9]+\.[0-9]+\.[0-9]+' README.md | grep -v ":$VER\$" || true)"; [ -z "$bad" ] || fail "README names another image version: $bad"
+  grep -q "ade-cli's release v$(pin ADE_CLI_VERSION)" README.md || fail "README does not name ade-cli's release v$(pin ADE_CLI_VERSION)"
+  bad="$(grep -Eo "release v[0-9]+\.[0-9]+\.[0-9]+" README.md | grep -v "v$(pin ADE_CLI_VERSION)\$" || true)"; [ -z "$bad" ] || fail "README names another ade-cli release: $bad"
+  grep -q 'Gemini CLI' README.md || fail "README does not say the image has the Gemini CLI"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+static_pins; static_arch; static_ci; install_script_alone; pins_current
 [ "$FAILS" = 0 ] && echo ok
