@@ -113,6 +113,12 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   # the package stays private: nothing changes its visibility
   grep -Eqi 'visibility|/packages/.*public' "$r" && fail "the release changes the package's visibility"
   [ "$(grep -c 'packages: write' "$r")" = 1 ] || fail "packages: write is given more than once"
+  # the image outgrew a stock runner's disk: each job that builds it frees the disk first
+  local free='sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL'
+  grep -qF "setup: \"$free" "$c" || fail "ci does not free the runner's disk before the image tests"
+  grep -qF "setup: \"$free" "$r" || fail "the release does not free the runner's disk before the image tests"
+  awk -v f="$free" '/^  publish:/ { p = 1 } p && index($0, f) && !d { d = NR } p && /docker buildx build/ { b = NR }
+    END { exit !(d && b && d < b) }' "$r" || fail "publishing does not free the runner's disk before it builds"
   ls .github/workflows/ | grep -Ev '^(ci|release)\.yml$' | grep -q . && fail "a workflow other than ci and release exists"
   # every action is pinned by commit
   grep -E '^ *- uses: |^ *uses: [a-z]' "$c" "$r" | grep -v 'better-ade/.github/' | grep -Evq '@[0-9a-f]{40}' && fail "an action is not pinned by commit"

@@ -7,7 +7,10 @@ jobs:
   # the verification command with the image tests: they build the image for linux/amd64 on this Ubuntu runner and
   # start computers from it. The repo is private (Actions minutes are counted), so CI builds this one architecture;
   # the other architecture is built from the same Dockerfile by the release, and locally on such a machine. The shared workflow
-  # at v1 takes no env, so the switch is in the command.
+  # at v1 takes no env, so the switch is in the command. The image outgrew a stock runner's disk: setup frees it first.
   ci:
     uses: better-ade/.github/.github/workflows/verify.yml@v1
-    with: { command: "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh", runs-on: ubuntu-24.04 }
+    with:
+      command: "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh"
+      runs-on: ubuntu-24.04
+      setup: "sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /"

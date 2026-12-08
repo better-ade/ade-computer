@@ -7,6 +7,7 @@
   `/etc/xdg/mimeapps.list`). Its managed policies turn off its usage pings and statistics and its default-browser
   check; its cron job, which would add Brave's apt repository, is removed. An existing home gets the launcher at its
   next start. Playwright's Chromium stays, for the agents.
+- CI and the release free the runner's disk before they build the image, which outgrew a stock runner.
 
 ## 0.1.1
 

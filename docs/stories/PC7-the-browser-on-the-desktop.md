@@ -55,6 +55,9 @@ policies in place, no cron folder; a second run exits 0 with nothing fetched.
 4. **pins_current** (test_static): `ADE_COMPUTER_VERSION` is 0.1.2 and `BRAVE_VERSION` at least 1.100.62, as
    VERSION, README and CHANGELOG say.
 5. **image_no_secret**, **no_keys_in_image** (test_image): the existing scans pass with Brave in the image.
+6. **static_ci** (test_static): CI, the release's tests and its publish job free the runner's disk before they build
+   the image. Added after CI run 47997317739 ran out of disk on the last image test ("Free space left: 94 MB"): the
+   image with Brave no longer fits a stock runner beside its test containers.
 
 ## After it merges
 The release publishes 0.1.2 (about 480 MB more). Restarting `demo` and `fresh` on it (with the owner's yes) puts the
