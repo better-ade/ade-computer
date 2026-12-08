@@ -113,6 +113,12 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   # the package stays private: nothing changes its visibility
   grep -Eqi 'visibility|/packages/.*public' "$r" && fail "the release changes the package's visibility"
   [ "$(grep -c 'packages: write' "$r")" = 1 ] || fail "packages: write is given more than once"
+  # the image outgrew a stock runner's disk: each job that builds it frees the disk first
+  local free='sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL'
+  grep -qF "setup: \"$free" "$c" || fail "ci does not free the runner's disk before the image tests"
+  grep -qF "setup: \"$free" "$r" || fail "the release does not free the runner's disk before the image tests"
+  awk -v f="$free" '/^  publish:/ { p = 1 } p && index($0, f) && !d { d = NR } p && /docker buildx build/ { b = NR }
+    END { exit !(d && b && d < b) }' "$r" || fail "publishing does not free the runner's disk before it builds"
   ls .github/workflows/ | grep -Ev '^(ci|release)\.yml$' | grep -q . && fail "a workflow other than ci and release exists"
   # every action is pinned by commit
   grep -E '^ *- uses: |^ *uses: [a-z]' "$c" "$r" | grep -v 'better-ade/.github/' | grep -Evq '@[0-9a-f]{40}' && fail "an action is not pinned by commit"
@@ -157,7 +163,8 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
 ADE_CLI_VERSION 0.2.22
 CLAUDE_VERSION 2.1.332
 ADE_TERMINAL_VERSION 0.33.1
-ADE_COMPUTER_VERSION 0.1.1
+ADE_COMPUTER_VERSION 0.1.2
+BRAVE_VERSION 1.100.62
 EOF
   # every tool's version has its hash (this repo's own version has none; the Playwright MCP is checked by npm against
   # the registry only, as PC1 made it)
@@ -220,5 +227,39 @@ image_has_gemini() { T=image_has_gemini; local f0="$FAILS" bad block pk ck xk lk
     fail "gemini on PATH is not the tarball's own bin (bundle/gemini.js)"
   [ "$FAILS" = "$f0" ] && pass; }
 
-static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini
+browser_on_desktop() { T=browser_on_desktop; local f0="$FAILS" part m
+  # PC7: Brave is the desktop's browser, in the image only. The image-only end of install_apps (after its
+  # `[ "$IMAGE" = 1 ] || return 0`) makes its menu entry (the start script copies it to the Desktop) and makes it where
+  # links open; the image-only block installs its wrapper and its policies
+  part="$(sed -n '/^install_apps() {/,/^}$/p' "$I" | sed -n '/^  \[ "\$IMAGE" = 1 \] || return 0$/,$p')"
+  [ -n "$part" ] || { fail "install_apps has no image-only end"; return; }
+  printf '%s\n' "$part" | grep -qxF '  entry brave "Brave" "/usr/local/bin/brave %U" /opt/brave.com/brave/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"' ||
+    fail "no Brave menu entry running the wrapper, for the web's MIME types"
+  sed -n '/^entry() {/,/; }$/p' "$I" | grep -qF '${6:+"MimeType=$6"}' || fail "entry does not write a MimeType line"
+  printf '%s\n' "$part" | grep -qxF '  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/brave 200' ||
+    fail "x-www-browser is not the wrapper"
+  printf '%s\n' "$part" | grep -qF '> /etc/xdg/mimeapps.list' || fail "the defaults are not in /etc/xdg/mimeapps.list"
+  for m in x-scheme-handler/http x-scheme-handler/https text/html; do
+    printf '%s\n' "$part" | grep -qF "'$m=ade-computer-brave.desktop'" || fail "links of $m do not open in Brave's entry"; done
+  # the install, before install_apps (whose x-www-browser needs the wrapper): the pinned zip through fetch (its sha256 per
+  # architecture), image only, its cron job removed; then the wrapper and the policies
+  grep -qF 'if [ "$IMAGE" = 1 ]; then install_brave "$t"; fi' "$I" || fail "Brave is not installed in the image only"
+  awk '/^  if \[ "\$IMAGE" = 1 \]; then install_brave "\$t"; fi$/ { b = NR } /^  install_apps "\$t"$/ { a = NR }
+    END { exit !(b && a && b < a) }' "$I" || fail "install_brave does not run before install_apps"
+  m="$(sed -n '/^install_brave() {/,/^}$/p' "$I")"
+  printf '%s\n' "$m" | grep -qF 'fetch "https://github.com/brave/brave-browser/releases/download/v${BRAVE_VERSION}/brave-browser-${BRAVE_VERSION}-linux-${ARCH}.zip" "$t/brave.zip" "$(sha BRAVE)"' ||
+    fail "Brave is not the pinned release zip, checked against its sha256"
+  printf '%s\n' "$m" | grep -qF 'rm -rf "$d/cron"' || fail "Brave's cron job (its apt repository) is kept"
+  printf '%s\n' "$m" | grep -v '^ *#' | grep -Eq 'apt_local|apt-get|\.deb' && fail "Brave is installed from apt or a .deb"
+  printf '%s\n' "$m" | grep -qF 'install -m 755 "$here/brave.sh" /usr/local/bin/brave' || fail "the brave wrapper is not on PATH"
+  for k in BraveP3AEnabled BraveStatsPingEnabled BraveWebDiscoveryEnabled MetricsReportingEnabled DefaultBrowserSettingEnabled; do
+    printf '%s\n' "$m" | grep -qF "\"$k\": false" || fail "Brave's policies do not turn off $k"; done
+  printf '%s\n' "$m" | grep -qF '> /etc/brave/policies/managed/ade-computer.json' || fail "Brave's policies are not its managed policies"
+  grep -qx 'COPY versions.env chromium.sh code.sh brave.sh apps.sh /usr/local/lib/ade-computer/' "$D" || fail "the Dockerfile does not copy brave.sh"
+  m="$(sed -n '/^- \*\*Browser:\*\*/,/^- \*\*[A-Z]/p' README.md | sed '$d' | tr '\n' ' ')"
+  printf '%s\n' "$m" | grep -q 'Brave' && printf '%s\n' "$m" | grep -q 'in the menu and on the Desktop' && printf '%s\n' "$m" | grep -q 'opens links' ||
+    fail "README does not say Brave is in the menu and on the Desktop and opens links"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop
 [ "$FAILS" = 0 ] && echo ok

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- A browser on the desktop (PC7): Brave 1.100.62 (its release zip, sha256 pinned per architecture), in the menu and on
+  the Desktop, as `brave`, and the default for links (`x-www-browser`, and `http`, `https` and `text/html` in
+  `/etc/xdg/mimeapps.list`). Its managed policies turn off its usage pings and statistics and its default-browser
+  check; its cron job, which would add Brave's apt repository, is removed. An existing home gets the launcher at its
+  next start. Playwright's Chromium stays, for the agents.
+- CI and the release free the runner's disk before they build the image, which outgrew a stock runner.
+
 ## 0.1.1
 
 - Current ADE (PC6): `ade` from ade-cli's release v0.2.22, Claude Code 2.1.332 (the stable channel's release), the ADE

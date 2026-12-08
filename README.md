@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.1`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
+Status: version `0.1.2`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
 See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
@@ -60,6 +60,10 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   unpinned from the registry. Its system settings (`/etc/gemini-cli/settings.json`) turn off its self-update, its
   update check and its usage statistics. No sign-in or key is in the image: sign in inside the computer.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
+- **Browser:** Brave, the desktop's browser: in the menu and on the Desktop, as `brave`, and it opens links (`x-www-browser`
+  and the `http`, `https` and `text/html` defaults). Its release zip, pinned with its sha256; image only. Its policies
+  (`/etc/brave/policies/managed/ade-computer.json`) turn off its usage pings and statistics and its default-browser
+  check. Nothing updates it: a new version comes with a new image.
 - **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
   desktop.
 - **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package, `--password-store=basic`
@@ -67,7 +71,7 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   Signing In" closes), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`; **amd64 only**: its release
   has no Linux arm64 build, so an arm64 computer does not have it and `ade-computer-apps` says so), PuTTY (`putty`,
   `plink`, `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
-- **The browser's and VS Code's sandbox:** `chromium` and `code` (from the menu or typed in a terminal) keep their own
+- **The browsers' and VS Code's sandbox:** `brave`, `chromium` and `code` (from the menu or typed in a terminal) keep their own
   sandbox wherever the computer can make a user namespace (Docker Desktop on a Mac can). Where it cannot (Docker's
   default seccomp profile on a Linux machine refuses them), they run with `--no-sandbox`: then a hostile web page, or a
   preview of a hostile file, runs with the rights of `ade`, who has `sudo`, next to the sign-ins in the home.
@@ -123,7 +127,7 @@ package (it never changes the package's visibility). To pull it, sign in to the 
 
 ```
 docker login ghcr.io -u <your GitHub user>
-docker pull ghcr.io/better-ade/ade-computer:0.1.1
+docker pull ghcr.io/better-ade/ade-computer:0.1.2
 ```
 
 ## The launcher
