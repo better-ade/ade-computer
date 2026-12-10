@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.5`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
+Status: version `0.1.6`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
 See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
@@ -126,7 +126,7 @@ package (it never changes the package's visibility). To pull it, sign in to the 
 
 ```
 docker login ghcr.io -u <your GitHub user>
-docker pull ghcr.io/better-ade/ade-computer:0.1.5
+docker pull ghcr.io/better-ade/ade-computer:0.1.6
 ```
 
 ## The launcher
