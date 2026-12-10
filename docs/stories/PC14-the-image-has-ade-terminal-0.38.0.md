@@ -64,3 +64,32 @@ ADE_TERMINAL_SHA256_arm64=07a6fecf7179302a21594d83ec23795ec6318e28c0db3feff0b5bd
   0.1.5.
 - Moving running computers to the new image: the owner's own step after the release (`ade-computer` keeps each
   computer's home volume).
+
+## PC14 verification (reviewer, 2026-12-10)
+Reviewer gate, clean tree on d82390a: `bash tests/run.sh`, exit 0.
+```
+ok    test_image.sh: 0 ran, 12 skipped
+ok    test_launcher.sh: 19 ran, 2 skipped
+ok    test_static.sh: 9 ran, 0 skipped
+ok
+exit=0
+```
+CI, PR #16, run https://github.com/better-ade/ade-computer/actions/runs/48559102384 (`ADE_COMPUTER_IMAGE_TESTS=1`,
+amd64 image build):
+```
+ci / verify	pass	13m37s
+ok    test_image.sh: 12 ran, 0 skipped
+ok    test_launcher.sh: 21 ran, 0 skipped
+ok    test_static.sh: 9 ran, 0 skipped
+```
+The runner prints only per-file lines, so AC3 and AC4 show as test_image.sh 12 ran, 0 skipped. `image_ade_current`
+asserts `terminal-says` equals the pin (tests/test_image.sh:435); `image_desktop_apps` asserts `redis-cli` runs and
+`redis-server` is not on PATH.
+
+Hash check: `gh release download v0.38.0 -R better-ade/ade-terminal -p SHA256SUMS` matches image/versions.env:
+- amd64 0e31454cbbb54542564c4f5c1e841d2d274576f1c081a0d58c1ba473f9643126 (Better.Terminal_0.38.0_amd64.deb)
+- arm64 42b92c3a4fc0f4f29b31eb7dcb12ccf66a43c838e6feecfaf58bdf901bbb2257 (Better.Terminal_0.38.0_arm64.deb)
+
+Review (medium, quick): AC1 pins_current and AC2 redis_tools_listed (tests/test_static.sh) run in the gate; AC3 and AC4
+ran in CI. The diff stays in the story (CHANGELOG, packages.txt, versions.env, two test files, the story); VERSION is
+unchanged. No findings. Not covered: arm64 (CI builds amd64 only, as the story says).
