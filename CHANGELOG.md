@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 - The ADE terminal 0.38.0 (PC14): the Scratchpad attaches a PDF, sub-terminals sit in a strip on the right, and at a
   hub the Code trail lists the hub's projects. Redis connections open redis-cli.
