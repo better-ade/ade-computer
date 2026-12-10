@@ -162,7 +162,7 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
   done <<'EOF'
 ADE_CLI_VERSION 0.2.22
 CLAUDE_VERSION 2.1.332
-ADE_TERMINAL_VERSION 0.35.0
+ADE_TERMINAL_VERSION 0.38.0
 ADE_COMPUTER_VERSION 0.1.5
 BRAVE_VERSION 1.100.62
 EOF
@@ -283,5 +283,11 @@ terminal_every_arch() { T=terminal_every_arch; local f0="$FAILS" A=image/apps.sh
   printf '%s\n' "$m" | grep -Eqi 'amd64 only|no Linux arm64 build' && fail "README says the ADE terminal is amd64 only"
   [ "$FAILS" = "$f0" ] && pass; }
 
-static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch
+# PC14: redis-cli for the terminal's Redis connections; the client only, no server
+redis_tools_listed() { T=redis_tools_listed; local f0="$FAILS"
+  sed -n '/^# \[tools\]$/,/^# \[desktop\]$/p' "$P" | grep -qx 'redis-tools' || fail "redis-tools is not in the [tools] section of packages.txt"
+  grep -Eq '^redis(-server)?$|^redis-server' "$P" && fail "packages.txt lists a Redis server"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 [ "$FAILS" = 0 ] && echo ok
