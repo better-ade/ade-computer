@@ -52,6 +52,7 @@ sqlitebrowser
 postgresql-client
 default-mysql-client
 sqlite3
+redis-tools
 desktop-file-utils
 libgtk-3-0t64
 libxkbfile1

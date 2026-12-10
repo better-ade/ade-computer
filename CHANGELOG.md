@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The ADE terminal 0.38.0 (PC14): the Scratchpad attaches a PDF, sub-terminals sit in a strip on the right, and at a
+  hub the Code trail lists the hub's projects. Redis connections open redis-cli.
+- redis-cli (the `redis-tools` package, no Redis server) joins psql, mysql and sqlite3 in the image.
+
 ## 0.1.5
 
 - The ADE terminal 0.35.0 (PC13) on amd64 and arm64: Code trail's explorer fills the window and a click pops the file

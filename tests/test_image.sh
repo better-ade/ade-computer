@@ -291,6 +291,7 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
     dpkg-query -W -f "dbeaver \${Version}\n" dbeaver-ce 2>&1; command -v dbeaver > /dev/null && echo "dbeaver there"
     QT_QPA_PLATFORM=offscreen sqlitebrowser --version 2>&1 | grep -m1 -i "DB Browser" | sed "s/^/sqlitebrowser /"
     psql --version | sed "s/^/psql /"; mysql --version | sed "s/^/mysql /"; sqlite3 --version | sed "s/^/sqlite3 /"
+    redis-cli --version | sed "s/^/redis-cli /"; command -v redis-server > /dev/null && echo "redis-server there"
     dpkg-query -W -f "ade-terminal \${Version}\n" better-terminal 2>/dev/null; command -v better-terminal > /dev/null && echo "ade-terminal there"
     ade-computer-apps
     for f in /usr/share/applications/ade-computer-*.desktop; do
@@ -312,6 +313,9 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q '^psql psql (PostgreSQL)' || fail "psql does not run"
   printf '%s\n' "$out" | grep -Eq '^mysql mysql +Ver' || fail "mysql does not run"
   printf '%s\n' "$out" | grep -Eq '^sqlite3 3\.' || fail "sqlite3 does not run"
+  # PC14: the Redis client, no server
+  printf '%s\n' "$out" | grep -Eq '^redis-cli redis-cli [0-9]+\.[0-9]+' || fail "redis-cli does not run"
+  printf '%s\n' "$out" | grep -q '^redis-server there' && fail "redis-server is on PATH"
   # PC12: the ADE terminal on every architecture
   printf '%s\n' "$out" | grep -q "^ade-terminal $(pin ADE_TERMINAL_VERSION)" && printf '%s\n' "$out" | grep -q '^ade-terminal there' ||
     fail "the ADE terminal $(pin ADE_TERMINAL_VERSION) is not there"
