@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - A PDF viewer and LibreOffice on the desktop (PC15): Atril, as "PDF viewer", and LibreOffice Writer, Calc and Impress
   with its GTK 3 look (no Base, no Java), each in the menu and on the Desktop. A PDF opens in Atril; `.odt` and
