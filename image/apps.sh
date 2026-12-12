@@ -14,6 +14,8 @@ app "ADE terminal" better-terminal
 app "PuTTY" putty
 app "DBeaver Community" dbeaver-ce
 app "DB Browser for SQLite" sqlitebrowser
+app "PDF viewer" atril
+app "LibreOffice" libreoffice-writer
 app "psql" postgresql-client
 app "mysql" default-mysql-client
 app "sqlite3" sqlite3

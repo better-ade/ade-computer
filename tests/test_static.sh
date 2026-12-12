@@ -289,5 +289,16 @@ redis_tools_listed() { T=redis_tools_listed; local f0="$FAILS"
   grep -Eq '^redis(-server)?$|^redis-server' "$P" && fail "packages.txt lists a Redis server"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC15: a PDF viewer (Atril) and LibreOffice Writer, Calc and Impress with its GTK 3 look; not the whole suite, not Base,
+# no Java runtime
+pdf_office_listed() { T=pdf_office_listed; local f0="$FAILS" n bad
+  for n in atril libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3; do
+    sed -n '/^# \[tools\]$/,/^# \[desktop\]$/p' "$P" | grep -qx "$n" || fail "$n is not in the [tools] section of packages.txt"; done
+  bad="$(grep -Ex 'libreoffice|libreoffice-base' "$P" || true)"; [ -z "$bad" ] || fail "packages.txt lists $(echo $bad)"
+  bad="$(grep -Ev '^(#.*)?$' "$P" | grep -Ei 'java|^default-j(re|dk)|^openjdk-|-j(re|dk)(-headless)?$' || true)"
+  [ -z "$bad" ] || fail "packages.txt lists a Java runtime: $(echo $bad)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
+pdf_office_listed
 [ "$FAILS" = 0 ] && echo ok

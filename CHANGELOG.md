@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A PDF viewer and LibreOffice on the desktop (PC15): Atril, as "PDF viewer", and LibreOffice Writer, Calc and Impress
+  with its GTK 3 look (no Base, no Java), each in the menu and on the Desktop. A PDF opens in Atril; `.odt` and
+  `.docx` in Writer, `.ods` and `.xlsx` in Calc, `.odp` and `.pptx` in Impress (`/etc/xdg/mimeapps.list`).
+  `soffice --headless --convert-to pdf` works for agents. `ade-computer-apps` lists both.
+
 ## 0.1.6
 
 - The ADE terminal 0.38.0 (PC14): the Scratchpad attaches a PDF, sub-terminals sit in a strip on the right, and at a

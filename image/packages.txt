@@ -60,6 +60,13 @@ libcurl4t64
 xdg-utils
 libsecret-1-0
 libwebkit2gtk-4.1-0
+# a PDF viewer and an office suite (owner, 2026-12-11): Atril (Xubuntu's document viewer) and LibreOffice Writer,
+# Calc and Impress (no Base, so no Java)
+atril
+libreoffice-writer
+libreoffice-calc
+libreoffice-impress
+libreoffice-gtk3
 # [desktop]
 # XFCE on a virtual display, x11vnc behind a password, noVNC through websockify; tini runs the start script in a container
 xfce4

@@ -121,7 +121,7 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
     for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image /etc/gemini-cli/settings.json; do
       test -e "$f" && echo "image-only $f"; done
     ls /usr/share/applications/ade-computer-* > /dev/null 2>&1 && echo "image-only menu entries"
-    for f in code com.microsoft.VSCode dbeaver-ce putty sqlitebrowser; do
+    for f in code com.microsoft.VSCode dbeaver-ce putty sqlitebrowser atril libreoffice-writer libreoffice-startcenter; do
       grep -q "^NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "menu entries hidden ($f)"; done
     ls /var/lib/apt/lists | grep -q _Packages || echo "apt lists removed"
     chromium() { for c in /opt/ms-playwright/chromium-*/chrome-linux*/chrome; do "$c" --no-sandbox "$@"; return; done; }
@@ -293,6 +293,20 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
     psql --version | sed "s/^/psql /"; mysql --version | sed "s/^/mysql /"; sqlite3 --version | sed "s/^/sqlite3 /"
     redis-cli --version | sed "s/^/redis-cli /"; command -v redis-server > /dev/null && echo "redis-server there"
     dpkg-query -W -f "ade-terminal \${Version}\n" better-terminal 2>/dev/null; command -v better-terminal > /dev/null && echo "ade-terminal there"
+    atril --version 2>&1 | head -1 | sed "s/^/atril /"; soffice --version 2>&1 | head -1 | sed "s/^/soffice /"
+    command -v java > /dev/null && echo "java there"
+    w="$(mktemp -d)"; printf "ade office converts this note\n" > "$w/note.txt"; echo "office-user $(id -un)"
+    timeout 120 soffice --headless --convert-to pdf --outdir "$w" "$w/note.txt" > "$w/convert.log" 2>&1 || echo "convert failed: $(tail -2 "$w/convert.log")"
+    pdftotext "$w/note.pdf" - 2>&1 | tr -s " \n\f" " " | sed "s/ *$//; s/^/pdf-text /"; echo
+    for m in application/pdf application/vnd.oasis.opendocument.text application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+      application/vnd.oasis.opendocument.spreadsheet application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
+      application/vnd.oasis.opendocument.presentation application/vnd.openxmlformats-officedocument.presentationml.presentation; do
+      echo "default $m $(xdg-mime query default "$m")"; done
+    for f in atril libreoffice-writer libreoffice-calc libreoffice-impress; do
+      p="$(sed -n "s/^Exec=\([^ ]*\).*/\1/p" "/usr/share/applications/ade-computer-$f.desktop" 2> /dev/null)"
+      [ -n "$p" ] && command -v "$p" > /dev/null && echo "exec-on-path $f"; done
+    for f in atril libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-startcenter; do
+      grep -qx "NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "hidden $f"; done
     ade-computer-apps
     for f in /usr/share/applications/ade-computer-*.desktop; do
       desktop-file-validate "$f" > /dev/null 2>&1 && echo "valid ${f##*/}" || echo "invalid ${f##*/}: $(desktop-file-validate "$f" 2>&1 | head -2)"; done
@@ -320,6 +334,33 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q "^ade-terminal $(pin ADE_TERMINAL_VERSION)" && printf '%s\n' "$out" | grep -q '^ade-terminal there' ||
     fail "the ADE terminal $(pin ADE_TERMINAL_VERSION) is not there"
   printf '%s\n' "$out" | grep -q '^ADE terminal: installed (better-terminal ' || fail "ade-computer-apps does not list the ADE terminal: $(printf '%s\n' "$out" | grep '^ADE terminal')"
+  # PC15: a PDF viewer (Atril) and LibreOffice (Writer, Calc, Impress), no Java; a document converts as ade; each has
+  # its own valid menu entry in place of the package's, and opens its documents
+  printf '%s\n' "$out" | grep -Eq '^atril .*[0-9]+\.[0-9]+' || fail "atril --version prints no version: $(printf '%s\n' "$out" | grep '^atril' | cut -c1-200)"
+  printf '%s\n' "$out" | grep -Eq '^soffice LibreOffice [0-9]+\.[0-9]+' || fail "soffice --version is not LibreOffice <version>: $(printf '%s\n' "$out" | grep '^soffice' | cut -c1-200)"
+  printf '%s\n' "$out" | grep -q '^java there' && fail "java is on PATH"
+  printf '%s\n' "$out" | grep -q '^PDF viewer: installed (atril ' || fail "ade-computer-apps does not list the PDF viewer: $(printf '%s\n' "$out" | grep '^PDF viewer')"
+  printf '%s\n' "$out" | grep -q '^LibreOffice: installed (libreoffice-writer ' || fail "ade-computer-apps does not list LibreOffice: $(printf '%s\n' "$out" | grep '^LibreOffice')"
+  printf '%s\n' "$out" | grep -qx 'office-user ade' || fail "the document is not converted as ade"
+  printf '%s\n' "$out" | grep -qx 'pdf-text ade office converts this note' ||
+    fail "soffice does not turn a .txt into a PDF that pdftotext reads back: $(printf '%s\n' "$out" | grep -E '^(convert failed|pdf-text)' | cut -c1-200)"
+  for f in atril libreoffice-writer libreoffice-calc libreoffice-impress; do
+    printf '%s\n' "$out" | grep -qxF "valid ade-computer-$f.desktop" || fail "no valid menu entry ade-computer-$f.desktop"
+    printf '%s\n' "$out" | grep -qx "exec-on-path $f" || fail "the menu entry ade-computer-$f.desktop runs nothing on PATH"; done
+  # the packages' own entries are hidden, Draw's and the Start Center's too (Impress pulls Draw in; neither is offered)
+  for f in atril libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-startcenter; do
+    printf '%s\n' "$out" | grep -qx "hidden $f" || fail "the package's own menu entry $f.desktop is not hidden"; done
+  while read -r m f; do
+    printf '%s\n' "$out" | grep -qxF "default $m ade-computer-$f.desktop" || fail "$m does not open in ade-computer-$f.desktop: $(printf '%s\n' "$out" | grep -F "default $m ")"
+  done <<'EOF'
+application/pdf atril
+application/vnd.oasis.opendocument.text libreoffice-writer
+application/vnd.openxmlformats-officedocument.wordprocessingml.document libreoffice-writer
+application/vnd.oasis.opendocument.spreadsheet libreoffice-calc
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet libreoffice-calc
+application/vnd.oasis.opendocument.presentation libreoffice-impress
+application/vnd.openxmlformats-officedocument.presentationml.presentation libreoffice-impress
+EOF
   printf '%s\n' "$out" | grep -q '^invalid' && fail "a .desktop file is not valid: $(printf '%s\n' "$out" | grep '^invalid')"
   [ "$(printf '%s\n' "$out" | grep -c '^valid ade-computer-')" -ge 5 ] || fail "fewer menu entries than the graphical apps"
   # on the running desktop: the launchers are on the Desktop and each graphical app starts as ade from its launcher

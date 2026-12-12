@@ -8,7 +8,7 @@
 #              recommended packages); each pinned tool of versions.env from its publisher over https, checked against
 #              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium) or,
 #              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VS Code, DBeaver, the ADE terminal,
-#              PuTTY, DB Browser for SQLite, psql, mysql, sqlite3); the marker /etc/ade-computer (the
+#              PuTTY, DB Browser for SQLite, psql, mysql, sqlite3, Atril, LibreOffice); the marker /etc/ade-computer (the
 #              version); the user ade. Nothing in it assumes a container.
 #   --desktop  the [desktop] packages (XFCE, Xvfb, x11vnc, noVNC, websockify, tini) and the computer's own scripts:
 #              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal, and the
@@ -223,14 +223,35 @@ install_apps() { local t="$1" before f
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
   entry sqlitebrowser "DB Browser for SQLite" "sqlitebrowser %f" sqlitebrowser "Development;Database;"
   entry better-terminal "ADE terminal" "better-terminal" better-terminal "System;TerminalEmulator;"
+  # the PDF viewer and LibreOffice's Writer, Calc and Impress, each for its own documents
+  entry atril "PDF viewer" "atril %U" atril "Office;Viewer;" "application/pdf;"
+  entry libreoffice-writer "LibreOffice Writer" "libreoffice --writer %U" libreoffice-writer "Office;WordProcessor;" \
+    "application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;"
+  entry libreoffice-calc "LibreOffice Calc" "libreoffice --calc %U" libreoffice-calc "Office;Spreadsheet;" \
+    "application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;"
+  entry libreoffice-impress "LibreOffice Impress" "libreoffice --impress %U" libreoffice-impress "Office;Presentation;" \
+    "application/vnd.oasis.opendocument.presentation;application/vnd.openxmlformats-officedocument.presentationml.presentation;"
   hide /usr/share/applications/code.desktop; hide /usr/share/applications/com.microsoft.VSCode.desktop
   hide /usr/share/applications/dbeaver-ce.desktop; hide "/usr/share/applications/Better Terminal.desktop"
   hide /usr/share/applications/putty.desktop; hide /usr/share/applications/sqlitebrowser.desktop
-  # links open in Brave: XFCE's helper and sensible-browser go through x-www-browser; xdg-mime reads mimeapps.list
+  hide /usr/share/applications/atril.desktop; hide /usr/share/applications/libreoffice-writer.desktop
+  hide /usr/share/applications/libreoffice-calc.desktop; hide /usr/share/applications/libreoffice-impress.desktop
+  # Impress pulls in Draw; neither Draw nor LibreOffice's Start Center is offered in the menu
+  hide /usr/share/applications/libreoffice-draw.desktop; hide /usr/share/applications/libreoffice-startcenter.desktop
+  # links open in Brave: XFCE's helper and sensible-browser go through x-www-browser; xdg-mime reads mimeapps.list.
+  # A PDF opens in Atril; the OpenDocument and Microsoft Office documents in the matching LibreOffice app.
   update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/brave 200
   install -d /etc/xdg
   printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=ade-computer-brave.desktop' \
-    'x-scheme-handler/https=ade-computer-brave.desktop' 'text/html=ade-computer-brave.desktop' > /etc/xdg/mimeapps.list
+    'x-scheme-handler/https=ade-computer-brave.desktop' 'text/html=ade-computer-brave.desktop' \
+    'application/pdf=ade-computer-atril.desktop' \
+    'application/vnd.oasis.opendocument.text=ade-computer-libreoffice-writer.desktop' \
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document=ade-computer-libreoffice-writer.desktop' \
+    'application/vnd.oasis.opendocument.spreadsheet=ade-computer-libreoffice-calc.desktop' \
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=ade-computer-libreoffice-calc.desktop' \
+    'application/vnd.oasis.opendocument.presentation=ade-computer-libreoffice-impress.desktop' \
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation=ade-computer-libreoffice-impress.desktop' \
+    > /etc/xdg/mimeapps.list
   update-desktop-database /usr/share/applications 2> /dev/null || true
 }
 
