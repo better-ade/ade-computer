@@ -93,3 +93,15 @@ ok
   story (Impress pulls Draw in; the story says Draw is not offered); it is tested (`hidden libreoffice-draw`,
   `hidden libreoffice-startcenter`). Minor note: mimeapps.list now overwrites with the whole list in one printf; any
   later addition must keep the Brave lines.
+
+### CI (2026-12-12, recorded by the coordinator from the run's log)
+Run 48952372914 on PR #18, `ci / verify` (amd64, `ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh`): **pass**, 16m31s.
+
+```
+ok    test_image.sh: 12 ran, 0 skipped
+ok    test_launcher.sh: 21 ran, 0 skipped
+ok    test_static.sh: 10 ran, 0 skipped
+ok
+```
+
+AC2-AC4 (`image_desktop_apps`) ran and passed. PC15 is **Done**.
