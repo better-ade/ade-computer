@@ -91,6 +91,14 @@ in to Claude and GitHub and making your hub, and that sign-ins stay in this comp
 restarted, any number of times. It reports `healthy` only while the display, the XFCE session, its panel and its
 desktop, VNC and noVNC all answer.
 
+**The hub's schedule and Telegram.** The computer has no systemd. Run `bin/schedule install` in a hub inside it, once:
+the computer then keeps that hub's jobs running (the morning briefing, the monitor, the sync and, with
+`HUB_CHAT=telegram` in `hub.conf`, the Telegram chat), with no terminal open, and starts them again after a restart. It
+needs a hub whose `bin/schedule` has `run`; `bin/schedule uninstall` ends it. The runner's lines are in
+`~/.agent-hub/<hub>/logs/schedule.log`. The launcher gives a new computer this machine's time zone, so the briefing
+comes at your hour; a computer made before 0.1.8 stays on UTC. While a computer is stopped, or this machine sleeps,
+nothing runs.
+
 The desktop password (at least 8 characters) reaches x11vnc as a VNC password file, so no character in it means
 anything special; a password that starts with `#`, contains `__` or holds a control character is refused anyway.
 

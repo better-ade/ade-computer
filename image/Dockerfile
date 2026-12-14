@@ -4,7 +4,7 @@
 # pins from versions.env. No build argument; nothing here is a secret. Build: docker build -t ade-computer image
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-COPY install.sh packages.txt start.sh health.sh terminal.sh start-here.sh novnc-proxy.py /usr/local/lib/ade-computer/
+COPY install.sh packages.txt start.sh health.sh schedules.sh terminal.sh start-here.sh novnc-proxy.py /usr/local/lib/ade-computer/
 RUN bash /usr/local/lib/ade-computer/install.sh --desktop
 COPY versions.env chromium.sh code.sh brave.sh apps.sh /usr/local/lib/ade-computer/
 RUN ADE_COMPUTER_IMAGE=1 bash /usr/local/lib/ade-computer/install.sh --tools

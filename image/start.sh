@@ -15,6 +15,9 @@
 #      page from elsewhere cannot try passwords through the owner's browser.
 #   3. it stays in front: when any part stops, it stops the rest and exits 1 (Docker's restart policy decides what
 #      next); SIGTERM (docker stop) stops them all and exits 0.
+#   4. beside the desktop it keeps ade-computer-schedules, which runs the hubs' schedules and Telegram chats (story CT1).
+#      It is no part of the desktop: when it ends it is started again and the desktop stays. A stop waits up to 16
+#      seconds for it, inside the launcher's 20.
 # Run again while a desktop runs (docker exec), it says so and exits 0. A restart after docker stop clears the stale X
 # lock first, so it can run any number of times.
 set -u
@@ -65,11 +68,15 @@ if [ ! -e "$HOME/.config/Code/User/settings.json" ]; then
   mkdir -p "$HOME/.config/Code/User"
   printf '%s\n' '{' '  "telemetry.telemetryLevel": "off",' '  "workbench.startupEditor": "none"' '}' > "$HOME/.config/Code/User/settings.json"
 fi
-PIDS=""; NAMES=""
-stop_all() { local p; for p in $PIDS; do kill "$p" 2> /dev/null; done; sleep 1; for p in $PIDS; do kill -9 "$p" 2> /dev/null; done; }
+PIDS=""; NAMES=""; SCHED=""
+stop_all() { local p i=0; [ -z "$SCHED" ] || kill "$SCHED" 2> /dev/null
+  for p in $PIDS; do kill "$p" 2> /dev/null; done; sleep 1; for p in $PIDS; do kill -9 "$p" 2> /dev/null; done
+  while [ -n "$SCHED" ] && kill -0 "$SCHED" 2> /dev/null && [ "$i" -lt 150 ]; do i=$((i + 1)); sleep 0.1; done; }
 trap 'stop_all; exit 0' TERM INT
 # part <name> <command...>: started in the background with its log in RUN, without the lock
 part() { local n="$1"; shift; "$@" > "$RUN/$n.log" 2>&1 9>&- & PIDS="$PIDS $!"; NAMES="$NAMES $n:$!"; }
+# the hubs' schedules: its own line, not a part, so its end never takes the desktop down
+schedules() { /usr/local/bin/ade-computer-schedules >> "$RUN/schedules.log" 2>&1 9>&- & SCHED=$!; }
 down() { say "$1; the desktop is going down"; stop_all; exit 1; }
 
 # a stale display from before a docker stop (this script holds the lock, so it is no live desktop of ours)
@@ -85,8 +92,10 @@ part x11vnc x11vnc -display :1 -localhost -rfbport 5900 -rfbauth "$RUN/vncauth" 
 part websockify python3 /usr/local/share/ade-computer/novnc-proxy.py --web /usr/share/novnc \
   --auth-plugin ExpectOrigin --auth-source "$ORIGINS" "$LISTEN" 127.0.0.1:5900
 part xfce dbus-launch --exit-with-session startxfce4
+schedules
 echo "ade-computer: the desktop is up (noVNC on $LISTEN, password required)"
 while :; do
   for np in $NAMES; do kill -0 "${np#*:}" 2> /dev/null || down "${np%%:*} stopped"; done
+  kill -0 "$SCHED" 2> /dev/null || schedules
   sleep 2 & wait $!
 done

@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret
-  image_has_gemini image_ade_current no_keys_in_image image_browser_default"
+  image_has_gemini image_ade_current no_keys_in_image image_browser_default image_schedules"
 if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
   for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
@@ -543,6 +543,34 @@ image_browser_default() { T=image_browser_default; local f0="$FAILS" out m
   printf '%s\n' "$out" | grep -qxF "Brave: installed (brave $(pin BRAVE_VERSION))" || fail "ade-computer-apps does not list Brave: $(printf '%s\n' "$out" | grep '^Brave')"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# CT1: the computer starts the recorded schedule of each hub by itself, as ade, in its home's time zone setting, and again
+# after a stop and start; docker stop ends the runner with TERM, inside the launcher's 20 seconds; the schedule's own end
+# does not take the desktop down
+image_schedules() { T=image_schedules; local f0="$FAILS" d="ade-computer-test-sched-$S" i t0
+  run_desk "$d" "ade-computer-test-sched-$S-home" $(with_pw_file) -e TZ=Asia/Tokyo || { fail "the computer did not start"; return; }
+  health_is "$d" healthy 120 || fail "not healthy: $(docker logs "$d" 2>&1 | tail -3)"
+  docker exec -i "$d" bash -s <<'IN' || fail "the fake hub was not made"
+mkdir -p ~/Project/hub/bin ~/.agent-hub/hub/schedule && cat > ~/Project/hub/bin/schedule <<'HUB'
+#!/bin/bash
+echo "start $* $(id -un) $(date +%Z)" >> ~/calls
+trap 'sleep 3; echo ended >> ~/calls; exit 0' TERM
+while :; do sleep 0.2; done
+HUB
+chmod +x ~/Project/hub/bin/schedule; echo ~/Project/hub > ~/.agent-hub/hub/hub-path; echo monitor > ~/.agent-hub/hub/schedule/run
+IN
+  calls_are() { [ "$(docker exec "$d" cat /home/ade/calls 2> /dev/null | tr '\n' ',')" = "$1" ]; }
+  i=0; until calls_are 'start run ade JST,' || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 1; done
+  calls_are 'start run ade JST,' || fail "the hub's schedule was not started once, as ade, in the given zone: $(docker exec "$d" cat /home/ade/calls 2>&1)"
+  t0=$SECONDS; docker stop -t 20 "$d" > /dev/null; [ $((SECONDS - t0)) -lt 19 ] || fail "docker stop took $((SECONDS - t0)) s: it was killed"
+  [ "$(docker inspect -f '{{.State.ExitCode}}' "$d")" = 0 ] || fail "a stop with a schedule is not exit 0"
+  docker start "$d" > /dev/null; i=0; until calls_are 'start run ade JST,ended,start run ade JST,' || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 1; done
+  calls_are 'start run ade JST,ended,start run ade JST,' || fail "not ended by the stop and started by the start: $(docker exec "$d" cat /home/ade/calls 2>&1)"
+  health_is "$d" healthy 120 || fail "not healthy after the start"
+  docker exec "$d" bash -c 'kill -KILL "$(pgrep -xf "/bin/bash /usr/local/bin/ade-computer-schedules")"'; sleep 5
+  [ "$(docker inspect -f '{{.State.Running}}' "$d")" = true ] || fail "the end of the schedules took the desktop down"
+  docker exec "$d" pgrep -xf '/bin/bash /usr/local/bin/ade-computer-schedules' > /dev/null || fail "they were not started again"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret
-image_has_gemini; image_ade_current; no_keys_in_image; image_browser_default
+image_has_gemini; image_ade_current; no_keys_in_image; image_browser_default; image_schedules
 [ "$FAILS" = 0 ] && echo ok
