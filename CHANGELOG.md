@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
 - The hub's schedule and its Telegram chat run on the computer (CT1): after `bin/schedule install` in a hub, the start
   script keeps `bin/schedule run` for it, with no terminal open, and starts it again after a restart. A new computer gets

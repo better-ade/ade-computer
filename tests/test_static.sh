@@ -170,7 +170,7 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
 ADE_CLI_VERSION 0.2.23
 CLAUDE_VERSION 2.1.332
 ADE_TERMINAL_VERSION 0.39.1
-ADE_COMPUTER_VERSION 0.1.7
+ADE_COMPUTER_VERSION 0.1.8
 BRAVE_VERSION 1.101.63
 EOF
   # every tool's version has its hash (this repo's own version has none; the Playwright MCP is checked by npm against
