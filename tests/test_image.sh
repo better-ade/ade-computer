@@ -143,15 +143,20 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
       /usr/local/share/ade-computer/third-party.txt /etc/chromium/policies/managed/ade-computer.json; do
       test -e "$f" && echo "image-only $f"; done
     ls /usr/share/applications/ade-computer-* > /dev/null 2>&1 && echo "image-only menu entries"
-    for f in com.visualstudio.CodeOSS com.visualstudio.CodeOSS.UrlHandler dbeaver-ce putty sqlitebrowser atril libreoffice-writer libreoffice-startcenter; do
+    for f in com.visualstudio.CodeOSS dbeaver-ce putty sqlitebrowser atril libreoffice-writer libreoffice-startcenter; do
       grep -q "^NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "menu entries hidden ($f)"; done
     ls /var/lib/apt/lists | grep -q _Packages || echo "apt lists removed"
     chromium() { for c in /opt/ms-playwright/chromium-*/chrome-linux*/chrome; do "$c" --no-sandbox "$@"; return; done; }
-    runuser -u ade -- bash -lc "$(declare -f chromium); $1"' _ "$TOOL_CHECKS" 2>&1)"
+    runuser -u ade -- bash -lc "$(declare -f chromium); $1"
+    # a Chromium that is not this script'"'"'s is refused, never replaced
+    rm -f /opt/chromium/.ade-computer /var/lib/ade-computer/installed/chromium-*; echo mine > /opt/chromium/mine
+    bash /src/install.sh --tools > /tmp/3.log 2>&1 && echo "chromium taken over"
+    grep -q "/opt/chromium is already there and is not from this script" /tmp/3.log && [ -e /opt/chromium/mine ] && echo "chromium kept"' _ "$TOOL_CHECKS" 2>&1)"
   printf '%s\n' "$out" | grep -q 'run failed' && { fail "$(printf '%s\n' "$out" | tail -12)"; return; }
   tools_ok "$out" any
   printf '%s\n' "$out" | grep -q "^claude $(pin CLAUDE_VERSION)" || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude')"
   printf '%s\n' "$out" | grep -Eq '^again: 1[3-8]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -qx 'chromium kept' || fail "somebody else's /opt/chromium is not kept: $(printf '%s\n' "$out" | tail -2)"
   printf '%s\n' "$out" | grep -q '^ubuntu kept$' || fail "install.sh removed the machine's user ubuntu"
   printf '%s\n' "$out" | grep -q '^desktop ' && fail "--tools installed the desktop: $(printf '%s\n' "$out" | grep '^desktop ' | tr '\n' ' ')"
   printf '%s\n' "$out" | grep -Eq '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' &&
@@ -572,6 +577,7 @@ image_browser_default() { T=image_browser_default; local f0="$FAILS" out m v
 image_schedules() { T=image_schedules; local f0="$FAILS" d="ade-computer-test-sched-$S" i t0
   run_desk "$d" "ade-computer-test-sched-$S-home" $(with_pw_file) -e TZ=Asia/Tokyo || { fail "the computer did not start"; return; }
   health_is "$d" healthy 120 || fail "not healthy: $(docker logs "$d" 2>&1 | tail -3)"
+  claude_here "$d" 300 || fail "Claude Code did not arrive, and the schedules wait for it: $(docker exec "$d" tail -3 /tmp/ade-computer/claude.log 2>&1)"
   docker exec -i "$d" bash -s <<'IN' || fail "the fake hub was not made"
 mkdir -p ~/Project/hub/bin ~/.agent-hub/hub/schedule && cat > ~/Project/hub/bin/schedule <<'HUB'
 #!/bin/bash
@@ -608,13 +614,15 @@ image_open_only() { T=image_open_only; local f0="$FAILS" out
     find / -xdev \( -iname "*widevine*" -o -path "*/downloads.claude.ai*" \) -not -path "/proc/*" 2> /dev/null | sed "s/^/closed /"
     dpkg-query -W -f "\${Package}\n" | grep -E "^(code|code-insiders|brave.*|google-chrome.*|microsoft-edge.*)$" | sed "s/^/closed package /"
     grep -rliE "packages.microsoft.com|brave.com|dl.google.com" /etc/apt 2> /dev/null | sed "s/^/closed source /"
+    find /opt/ms-playwright \( -type f -o -type l \) -name "chrome*" 2> /dev/null | while IFS= read -r p; do
+      case "$(readlink -f "$p")" in /opt/chromium|/opt/chromium/*) ;; *) echo "closed browser $p" ;; esac; done
     . /usr/local/lib/ade-computer/versions.env
     f=/usr/local/share/ade-computer/third-party.txt; [ -s "$f" ] && echo "has notices"
     while IFS= read -r l; do
       case "$l" in *"/opt/go-"*) v="$GO_VERSION" ;; *"/opt/rust-"*) v="$RUST_VERSION" ;; *) v="" ;; esac
       for p in $l; do case "$p" in
         /usr/share/doc/*) ;;
-        /opt/*|/usr/*) p="${p//<version>/$v}"; p="${p%;}"; [ -e "$p" ] && echo "notice $p" || echo "lost $p" ;; esac; done
+        /opt/*|/usr/*) p="${p//<version>/$v}"; p="${p%[;,.]}"; [ -e "$p" ] && echo "notice $p" || echo "lost $p" ;; esac; done
     done < "$f"' 2>&1)"
   printf '%s\n' "$out" | grep -q '^closed ' && fail "not ours to publish: $(printf '%s\n' "$out" | grep '^closed ' | head -5 | tr '\n' ';')"
   printf '%s\n' "$out" | grep -qx 'has notices' || fail "the image has no third-party.txt: $(printf '%s\n' "$out" | tail -3)"
@@ -668,16 +676,24 @@ image_claude_first_start() { T=image_claude_first_start; local f0="$FAILS" d="ad
   v="$(docker exec "$d" bash -lc 'claude --version' 2>&1 | head -1)"
   case "$v" in "$(pin CLAUDE_VERSION) "*) ;; *) fail "claude is not $(pin CLAUDE_VERSION): $v" ;; esac
   [ "$(docker exec "$d" stat -Lc '%U %a' /usr/local/bin/claude)" = 'root 755' ] || fail "ade could change claude: $(docker exec "$d" stat -Lc '%U %a' /usr/local/bin/claude)"
-  at="$(docker exec "$d" stat -Lc %Z /usr/local/bin/claude)"
+  at="$(docker exec "$d" stat -Lc %Z /usr/local/bin/claude)"; docker exec "$d" rm -f /tmp/ade-computer/claude.log
   docker restart -t 10 "$d" > /dev/null; health_is "$d" healthy 120 || fail "not healthy after a restart"; sleep 3
   [ "$(docker exec "$d" stat -Lc %Z /usr/local/bin/claude)" = "$at" ] || fail "a restart downloads Claude Code again"
+  docker exec "$d" pgrep -f 'install.sh --claude' > /dev/null && fail "a restart starts the download again"
+  docker exec "$d" test -s /tmp/ade-computer/claude.log && fail "a restart starts the download again: $(docker exec "$d" tail -2 /tmp/ade-computer/claude.log)"
   CTRS="$CTRS $n"
   # shellcheck disable=SC2046
   docker run -d --name "$n" --network none --health-interval 2s $(with_pw_file) "$IMG" > /dev/null || { fail "the computer without internet did not start"; return; }
   health_is "$n" healthy 120 || fail "without internet the desktop is not healthy: $(docker logs "$n" 2>&1 | tail -3)"
-  i=0; until [ "$(docker exec "$n" grep -c 'does not match its pinned' /tmp/ade-computer/claude.log 2> /dev/null || echo 0)" -ge 2 ] || [ "$i" -ge 90 ]; do i=$((i + 1)); sleep 1; done
+  i=0; until [ "$(docker exec "$n" grep -c 'cannot download https' /tmp/ade-computer/claude.log 2> /dev/null || echo 0)" -ge 2 ] || [ "$i" -ge 90 ]; do i=$((i + 1)); sleep 1; done
   [ "$i" -lt 90 ] || fail "without internet it does not try again: $(docker exec "$n" tail -3 /tmp/ade-computer/claude.log 2>&1)"
   docker exec "$n" test -e /usr/local/bin/claude && fail "something is at /usr/local/bin/claude without a download"
+  docker exec "$n" grep -q 'does not match its pinned' /tmp/ade-computer/claude.log && fail "no internet is reported as a wrong sha256"
+  # a hub's schedule waits for Claude Code (its chat would give up for good without it), and starts once it is there
+  docker exec "$n" pgrep -f ade-computer-schedules > /dev/null && fail "the hubs' schedules run before Claude Code is there"
+  docker exec --user 0 "$n" sh -c 'printf "#!/bin/sh\n" > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude'
+  i=0; until docker exec "$n" pgrep -xf '/bin/bash /usr/local/bin/ade-computer-schedules' > /dev/null || [ "$i" -ge 15 ]; do i=$((i + 1)); sleep 1; done
+  [ "$i" -lt 15 ] || fail "the hubs' schedules do not start once Claude Code is there"
   [ "$FAILS" = "$f0" ] && pass; }
 
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret

@@ -4,12 +4,16 @@
 
 - The image is public on Docker Hub, as `betterade/ade-computer`: starting a computer needs no registry sign-in (PC18).
 - VSCodium 1.143.17232 replaces Visual Studio Code, whose licence does not let us publish it. `code` still starts it;
-  extensions come from the Open VSX shop. Older VS Code settings stay in `~/.config/Code`, unused (PC18).
+  extensions come from the Open VSX shop: install yours again. Older VS Code settings stay in `~/.config/Code`,
+  unused (PC18).
 - One open Chromium 159 replaces Brave and the agents' Google-built browser: it opens links, and agents drive it through
   the Playwright MCP. `brave` is gone (PC18).
+- **Before you move a computer that used Brave:** export its bookmarks and passwords. They are not moved; the old profile
+  stays in `~/.config/BraveSoftware`. Chromium here has no Safe Browsing (PC18).
 - Claude Code is downloaded, at its pin and checked, when a computer first starts: the first start needs the internet
-  (PC18).
+  (about 400 MB), and a hub's schedule and Telegram chat begin once it has arrived (PC18).
 - A computer that keeps its home gets the new launchers once; a launcher you removed stays removed (PC18).
+- The release tests the image on both architectures, and publishes those very images (PC18).
 - `third-party.txt`, in the image, names every bundled program, its licence and its source (PC18).
 - ade-cli 0.2.24: its install opens a short wizard (PC18).
 

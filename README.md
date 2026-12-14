@@ -52,8 +52,9 @@ against a sha256 before use (the Gemini CLI, from npm, against the registry's sh
 - **ADE:** `ade` from ade-cli's release v0.2.24, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
-- **Claude Code** is not in the image: a new computer downloads it once from Anthropic when it first starts (about
-  250 MB, so it needs the internet), at a pinned version, checked against its sha256. Its own updater and ade's daily
+- **Claude Code** is not in the image: each new computer downloads it from Anthropic when it first starts (about
+  400 MB, so it needs the internet), at a pinned version, checked against its sha256. So does an `--ephemeral` one, and
+  one made again after `rm --keep-home`; a restart does not. Its own updater and ade's daily
   `claude update` are off (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. Sign in inside the
   computer; the login stays in that computer's home volume.
 - **Gemini CLI** (`gemini`, Google's `@google/gemini-cli`) at a pinned version: the registry's tarball, checked against
@@ -69,7 +70,12 @@ against a sha256 before use (the Gemini CLI, from npm, against the registry's sh
   `http`, `https` and `text/html` defaults). Your agents use the same one through the pinned Playwright MCP, headless or
   on the desktop. It is ungoogled-chromium, the open build without Google's services, so it has no Google sign-in or
   sync. Its policies (`/etc/chromium/policies/managed/ade-computer.json`) turn off usage reports and the
-  default-browser check. Nothing updates it: a new version comes with a new image.
+  default-browser check. Nothing updates it: a new version comes with a new image. **It has no Safe Browsing**: that
+  list is Google's, so nothing warns you, or an agent, about a site known to be dangerous.
+- **Coming from a computer before 0.1.9:** Brave's bookmarks, passwords and sign-ins are not moved to Chromium. Export
+  them in Brave before you move to the new image. The old profile stays in `~/.config/BraveSoftware`, unused; it holds
+  those sign-ins, so delete it when you are done (`rm -rf ~/.config/BraveSoftware`). VS Code's extensions are not moved
+  either: install them again in VSCodium, from the Open VSX shop.
 - **Desktop apps** (each in the menu and on the Desktop): VSCodium (`code`: the open build of VS Code, with the
   Open VSX extension shop; `--password-store=basic` because there is no keyring; telemetry off in a new home; an older
   computer's VS Code settings stay in `~/.config/Code`, unused), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`), PuTTY (`putty`, `plink`,
@@ -83,7 +89,8 @@ against a sha256 before use (the Gemini CLI, from npm, against the registry's sh
 
 You are the user `ade` (uid 1000), with `sudo` and no password, so agents can install what a project needs. **The
 container is the wall**: anything inside it can become root inside it. Do not give a computer anything you would not
-give the agents in it. Nothing in the computer runs as root unless you or an agent use `sudo`. `/home/ade` is a
+give the agents in it. Nothing in the computer runs as root unless you or an agent use `sudo`, with one exception: the
+first start's download of Claude Code, which installs it for the whole computer. `/home/ade` is a
 volume: it survives `docker rm`, and a new container on the same volume finds it.
 
 ### The desktop
@@ -100,7 +107,8 @@ the computer then keeps that hub's jobs running (the morning briefing, the monit
 `HUB_CHAT=telegram` in `hub.conf`, the Telegram chat), with no terminal open, and starts them again after a restart. It
 needs a hub whose `bin/schedule` has `run`; `bin/schedule uninstall` ends it. The runner's lines are in
 `~/.agent-hub/<hub>/logs/schedule.log`. The launcher gives a new computer this machine's time zone, so the briefing
-comes at your hour; a computer made before 0.1.8 stays on UTC. While a computer is stopped, or this machine sleeps,
+comes at your hour; a computer made before 0.1.8 stays on UTC. On a new computer the jobs begin once Claude Code has
+arrived, since they use it. While a computer is stopped, or this machine sleeps,
 nothing runs.
 
 The desktop password (at least 8 characters) reaches x11vnc as a VNC password file, so no character in it means
@@ -126,14 +134,17 @@ It asks nothing and is safe to run again; a second run needs no network. **It cr
 password** when there is none (an `ade` account that already exists keeps its own sudo rules). It never removes a user:
 where uid 1000 is taken, `ade` gets the next free uid. It leaves the machine's other things alone: a Node already in
 `/usr/local` is used, not replaced; apt lists, other packages' apt sources and their menu entries stay as they are; no
-login-wide settings or wrappers are added (those are image-only, the Gemini CLI's settings too). On such a machine the desktop listens on
+login-wide settings or wrappers are added (those are image-only, the Gemini CLI's settings too). Chromium goes in
+`/opt/chromium`, and the Playwright folders that lead to it in `/opt/ms-playwright`; where `/opt/chromium` already holds
+something else, the script stops and leaves it. On such a machine the desktop listens on
 `127.0.0.1:6080` only: reach it through an SSH tunnel (`ssh -N -L 6080:127.0.0.1:6080 <you>@<machine>`, then
 `http://localhost:6080`).
 
 ### The published image
 
 The release workflow publishes `betterade/ade-computer:<version>` (and `:latest`) on Docker Hub, for linux/amd64 and
-linux/arm64. It is public, so you need no sign-in:
+linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one published. It
+is public, so you need no sign-in:
 
 ```
 docker pull betterade/ade-computer:0.1.9

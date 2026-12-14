@@ -90,7 +90,8 @@ static_arch() { T=static_arch; local s other f0="$FAILS"
   # builds and publishes both architectures from the same Dockerfile
   grep -q 'ADE_COMPUTER_IMAGE_TESTS=1' .github/workflows/ci.yml || fail "CI does not build the image"
   grep -Eq 'ubuntu-[0-9.]+-arm|linux/arm64' .github/workflows/ci.yml && fail "CI builds a second architecture (one, amd64, on a private repo)"
-  grep -q 'linux/amd64,linux/arm64' .github/workflows/release.yml || fail "the release does not publish both architectures"
+  grep -q '{ arch: amd64, on: ubuntu-24.04 }' .github/workflows/release.yml && grep -q '{ arch: arm64, on: ubuntu-24.04-arm }' .github/workflows/release.yml ||
+    fail "the release does not build each architecture on a machine of its own"
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/release.yml f0="$FAILS"
@@ -106,22 +107,21 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   grep -q 'ghcr.io/better-ade/ade-computer' "$r" || fail "the release does not publish ghcr.io/better-ade/ade-computer"
   grep -Eq 'pull_request' "$r" && fail "the release workflow runs on pull requests"
   grep -Eq '^  push: \{ branches: \[main\], paths: \[VERSION\] \}' "$r" || fail "the release does not run only on a VERSION change on main"
-  grep -q 'needs: release' "$r" || fail "publishing does not wait for the release"
-  grep -q "if: github.ref == 'refs/heads/main'" "$r" || fail "publishing is not held to main"
+  grep -q "if: github.ref == 'refs/heads/main'" "$r" || fail "the release is not held to main"
   grep -q 'git rev-list -n 1 "v$V"' "$r" && grep -q '"$GITHUB_SHA"' "$r" || fail "publishing does not check that the released tag is this commit"
   grep -q 'packages: write' "$r" || fail "the publish job has no packages: write"
   # the ghcr.io copy stays private: nothing changes its visibility (Docker Hub's is the public one: static_release)
   grep -Eqi 'visibility|/packages/.*public' "$r" && fail "the release changes the package's visibility"
-  [ "$(grep -c 'packages: write' "$r")" = 1 ] || fail "packages: write is given more than once"
+  [ "$(grep -c 'packages: write' "$r")" = 2 ] && [ "$(grep -c 'contents: write' "$r")" = 1 ] && grep -qx 'permissions: { contents: read }' "$r" ||
+    fail "packages: write is not for image and publish alone, or contents: write not for release alone"
   # the image outgrew a stock runner's disk: each job that builds it frees the disk first
   local free='sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL'
   grep -qF "setup: \"$free" "$c" || fail "ci does not free the runner's disk before the image tests"
-  grep -qF "setup: \"$free" "$r" || fail "the release does not free the runner's disk before the image tests"
-  awk -v f="$free" '/^  publish:/ { p = 1 } p && index($0, f) && !d { d = NR } p && /docker buildx build/ { b = NR }
-    END { exit !(d && b && d < b) }' "$r" || fail "publishing does not free the runner's disk before it builds"
+  awk -v f="$free" '/^  image:/ { p = 1 } p && index($0, f) && !d { d = NR } p && /ADE_COMPUTER_IMAGE_TESTS=1/ { b = NR }
+    END { exit !(d && b && d < b) }' "$r" || fail "the release does not free the runner's disk before it builds"
   ls .github/workflows/ | grep -Ev '^(ci|release)\.yml$' | grep -q . && fail "a workflow other than ci and release exists"
   # every action is pinned by commit
-  grep -E '^ *- uses: |^ *uses: [a-z]' "$c" "$r" | grep -v 'better-ade/.github/' | grep -Evq '@[0-9a-f]{40}' && fail "an action is not pinned by commit"
+  grep -E '^ *- uses: |^ *uses: [a-z]' "$c" "$r" | grep -v 'better-ade/.github/.*/verify.yml@v1$' | grep -Evq '@[0-9a-f]{40}' && fail "an action is not pinned by commit"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # install_script_alone (static half; the real run is in test_image.sh): the Dockerfile installs only through
@@ -286,19 +286,26 @@ static_open_only() { T=static_open_only; local f0="$FAILS" bad f
   grep -q 'sudo -n bash /usr/local/lib/ade-computer/install\.sh --claude' image/start.sh || fail "a started computer does not download Claude Code"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# PC18: the release pushes to Docker Hub (public) and ghcr.io (private), after the release job (the image tests and the
-# secret scan). The Docker Hub token is a GitHub secret that only the publish job names, given to docker on standard input.
-static_release() { T=static_release; local f0="$FAILS" r=.github/workflows/release.yml bad n
-  for n in 'ghcr.io/better-ade/ade-computer' 'docker.io/betterade/ade-computer'; do
-    grep -qF "\"$n:\$V\"" "$r" && grep -q -- "-t $n:latest" "$r" || fail "the release does not push $n:<version> and :latest"; done
-  awk '/^  publish:$/ { p = 1 } /^  [a-z]+:$/ && !/^  publish:$/ { p = 0 } /DOCKERHUB|secrets\./ && !p { exit 1 }' "$r" || fail "a job other than publish sees a Docker Hub secret"
-  bad="$(sed -n '/^  release:$/,/^  publish:$/p' "$r" | grep 'secrets:' || true)"; [ -z "$bad" ] || fail "the release job is given secrets: $bad"
-  sed -n '/^  publish:$/,$p' "$r" | grep -qx '    needs: release' || fail "publishing does not wait for the image tests"
-  # the token: in the environment, tested for being there, and piped to docker login; nowhere else
-  bad="$(grep 'DOCKERHUB_TOKEN' "$r" | grep -vxF '          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"' |
-    grep -vxF '          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then' |
-    grep -vF 'echo "::notice::no Docker Hub secrets' |
-    grep -vxF "            printf '%s' \"\$DOCKERHUB_TOKEN\" | docker login docker.io -u \"\$DOCKERHUB_USERNAME\" --password-stdin" || true)"
+# PC18: the release pushes to Docker Hub (public) and ghcr.io (private), after the image tests and the secret scan, and
+# what it pushes is the tested images (tests/test_publish.sh runs publish.sh). Without the Docker Hub secrets it stops before
+# anything is tagged. The token is a GitHub secret that only the publish job is given, for docker's standard input.
+static_release() { T=static_release; local f0="$FAILS" r=.github/workflows/release.yml bad
+  job() { awk -v j="  $1:" '$0 == j { p = 1; next } /^  [a-z]+:$/ { p = 0 } p' "$r"; }
+  # ready, image, release, publish, each after the one before; the images are tested and pushed, and nothing is built later
+  job image | grep -qx '    needs: ready' && job release | grep -qx '    needs: \[ready, image\]' && job publish | grep -qx '    needs: \[ready, release\]' ||
+    fail "the release's jobs do not wait for one another"
+  job image | awk '/ADE_COMPUTER_IMAGE_TESTS=1 ADE_COMPUTER_TEST_IMAGE="\$IMG" ADE_COMPUTER_TEST_KEEP_IMAGE=1 bash tests\/run.sh/ { t = NR } /docker push/ { p = NR }
+    END { exit !(t && p && t < p) }' || fail "an image is pushed before its tests, or is not the tested one"
+  grep -Eq 'docker (buildx )?build ' "$r" .github/publish.sh && fail "the release builds an image that is not tested"
+  job publish | grep -qx '          bash .github/publish.sh' || fail "the publish job does not run publish.sh"
+  # the secrets: ready only asks whether they are there, publish uses them, no other job names them
+  job ready | grep -qF "HAVE: \"\${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}\"" && job ready | grep -q '::error::the secrets.*exit 1' ||
+    fail "a release without the Docker Hub secrets does not stop first"
+  [ "$(job ready | grep -c 'secrets\.')" = 1 ] || fail "the ready job is given a secret"
+  { job image; job release; } | grep -Eq 'DOCKERHUB|secrets[.:]' && fail "a job other than publish is given a Docker Hub secret"
+  # the token: in the environment and piped to docker login; nowhere else
+  bad="$(job publish | grep 'DOCKERHUB_TOKEN' | grep -vxF '          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"' |
+    grep -vxF "          printf '%s' \"\$DOCKERHUB_TOKEN\" | docker login docker.io -u \"\$DOCKERHUB_USERNAME\" --password-stdin" || true)"
   [ -z "$bad" ] || fail "the Docker Hub token is used other than on docker login's standard input: $bad"
   grep -q 'docker login docker\.io .*--password-stdin' "$r" || fail "the release does not sign in to Docker Hub on standard input"
   grep -Eq 'docker login.* (-p|--password)[ =]' "$r" && fail "a registry password is on a command line"

@@ -3,8 +3,9 @@ What is in the ADE Computer image, and under which licence
 
 ADE Computer itself (the scripts that build and run it) is MIT: https://ade.ardata.tech
 It is built on Ubuntu 24.04. It is not a product of Canonical, Google, Microsoft, Anthropic or any project named here,
-and none of them endorses it. Every program below is as its publisher released it, unchanged. The exact versions are in
-/usr/local/lib/ade-computer/versions.env, under the names in brackets.
+and none of them endorses it. Every program below is as its publisher released it; from Chromium's folder two kinds of
+files nobody runs are left out (chromedriver, and the locales' .pak.info lists). The exact versions are in the file
+/usr/local/lib/ade-computer/versions.env under the names in brackets.
 
 Ubuntu's own packages (the desktop, noVNC, LibreOffice, Python, git, PuTTY and the rest of packages.txt) keep their
 licences in /usr/share/doc/<package>/copyright. Their sources: `apt-get source <package>`, or https://launchpad.net/ubuntu
@@ -12,8 +13,9 @@ licences in /usr/share/doc/<package>/copyright. Their sources: `apt-get source <
 Node.js (NODE_VERSION)                  MIT, and its parts' own
                                         /usr/local/share/ade-computer/licenses/node.txt
                                         https://github.com/nodejs/node
-Bun (BUN_VERSION)                       MIT; holds JavaScriptCore (LGPL-2.1) and others
-                                        https://bun.com/docs/project/license   https://github.com/oven-sh/bun
+Bun (BUN_VERSION)                       MIT; holds JavaScriptCore (LGPL-2.1, /usr/share/common-licenses/LGPL-2.1) and others
+                                        /usr/local/share/ade-computer/licenses/bun.txt (with how to relink it)
+                                        https://github.com/oven-sh/bun   https://github.com/oven-sh/WebKit
 Go (GO_VERSION)                         BSD-3-Clause; /opt/go-<version>/LICENSE   https://go.dev
 Rust (RUST_VERSION)                     MIT or Apache-2.0; /opt/rust-<version>/share/doc   https://github.com/rust-lang/rust
 Java, Eclipse Temurin (JAVA_VERSION)    GPL-2.0 with the Classpath Exception; /opt/java/legal
@@ -26,8 +28,12 @@ Playwright MCP (PLAYWRIGHT_MCP_VERSION) Apache-2.0; /usr/local/lib/node_modules/
                                         https://github.com/microsoft/playwright-mcp
 Gemini CLI (GEMINI_CLI_VERSION)         Apache-2.0; /usr/local/lib/node_modules/@google/gemini-cli/LICENSE
                                         https://github.com/google-gemini/gemini-cli
-DBeaver Community (DBEAVER_VERSION)     Apache-2.0; /usr/share/dbeaver-ce/licenses   https://github.com/dbeaver/dbeaver
-VSCodium (VSCODIUM_VERSION)             MIT; /usr/share/codium/resources/app/LICENSE.txt and ThirdPartyNotices.txt
+DBeaver Community (DBEAVER_VERSION)     Apache-2.0, with Eclipse's parts (EPL-2.0); /usr/share/dbeaver-ce/licenses
+                                        https://github.com/dbeaver/dbeaver
+                                        it brings its own Java, GPL-2.0 with the Classpath Exception:
+                                        /usr/share/dbeaver-ce/jre/legal   https://github.com/adoptium/jdk25u
+VSCodium (VSCODIUM_VERSION)             MIT; /usr/share/codium/resources/app/LICENSE.txt
+                                        /usr/share/codium/resources/app/ThirdPartyNotices.txt
                                         https://github.com/VSCodium/vscodium
 Chromium (CHROMIUM_VERSION)             BSD-3-Clause (below), and its parts' own: open chrome://credits in it
                                         the build is ungoogled-chromium's, without Google's services

@@ -5,9 +5,12 @@ breaking change and needs a new major version.
 
 ## The image (PC1)
 - **Name:** `docker.io/betterade/ade-computer:<version>` (and `:latest`), public, with a private copy at
-  `ghcr.io/better-ade/ade-computer`; both published only by the release workflow for the version in `VERSION`. A local build: `docker build -t ade-computer image`.
+  `ghcr.io/better-ade/ade-computer`; both published only by the release workflow for the version in `VERSION`,
+  which publishes the images it tested (`.github/publish.sh`): a published version is never replaced, `:latest` is the
+  highest released one, and `ghcr.io/better-ade/ade-computer:<commit>-<arch>` are the tested images themselves. A local build: `docker build -t ade-computer image`.
 - **Platforms:** `linux/amd64`, `linux/arm64`, from one Dockerfile.
-- **User:** `ade`, uid 1000, gid 1000, sudo without a password. The image's `USER` is `ade`; nothing runs as root.
+- **User:** `ade`, uid 1000, gid 1000, sudo without a password. The image's `USER` is `ade`; nothing runs as root,
+  except the first start's download of Claude Code (`sudo install.sh --claude`).
 - **Home:** `/home/ade` is a `VOLUME`. Projects go under `/home/ade/Project/<name>`.
 - **Desktop port:** `6080/tcp`: noVNC (`/vnc.html`; `/` leads to it; no folder listings) over websockify. It listens
   on every interface only inside the image's container (marker `/etc/ade-computer-image`, written only by the image
@@ -26,7 +29,7 @@ breaking change and needs a new major version.
 - **Command:** `ENTRYPOINT ["/usr/bin/tini", "--"]`, `CMD ["/usr/local/bin/ade-computer-start"]`. Run again in a
   running computer, `ade-computer-start` says `the desktop is already running` and exits 0. A part of the desktop that
   stops takes the container down with exit 1; `docker stop` exits 0.
-- **The hubs' schedules (CT1):** beside the desktop, `ade-computer-start` keeps `/usr/local/bin/ade-computer-schedules`,
+- **The hubs' schedules (CT1):** beside the desktop, and once Claude Code is there, `ade-computer-start` keeps `/usr/local/bin/ade-computer-schedules`,
   which looks every 10 seconds for `~/.agent-hub/<name>/schedule/run` and keeps one `<hub>/bin/schedule run` for each, as
   `ade`, never as root; the hub's folder is the one absolute path in `~/.agent-hub/<name>/hub-path`. Its lines go to
   `~/.agent-hub/<name>/logs/schedule.log`. A runner that ends is tried again after a minute, up to ten when it keeps

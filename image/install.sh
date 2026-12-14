@@ -43,8 +43,9 @@ STAMPS=/var/lib/ade-computer/installed
 LICENSES=/usr/local/share/ade-computer/licenses
 # sha <NAME>: NAME_SHA256_<arch> from versions.env
 sha() { local v="${1}_SHA256_${ARCH}"; printf '%s' "${!v}"; }
-# fetch <url> <file> <sha256>: https only (redirects too); the file is removed unless its sha256 matches
-fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$1 does not match its pinned sha256"; }; }
+# fetch <url> <file> <sha256>: https only (redirects too); the file is removed unless its sha256 matches. A download that
+# stalls for a minute is given up, and a failed download is not called a wrong sha256
+fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 -o "$2" "$1" || { rm -f "$2"; die "cannot download $1"; }; echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$1 does not match its pinned sha256"; }; }
 # integrity <file>: the file's sha512 as npm writes it (sha512-<base64>), to compare with a pinned registry integrity
 integrity() { python3 -c 'import base64, hashlib, sys; print("sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode())' "$1"; }
 # have <key> / done_ <key>: a pinned install already made at this version and architecture (key = name-version)
@@ -106,6 +107,8 @@ install_tools() {
   if ! have "bun-$BUN_VERSION"; then
     fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_BUILD}.zip" "$t/bun.zip" "$(sha BUN)"
     unzip -q -o "$t/bun.zip" -d "$t" && install -m 755 "$t/$BUN_BUILD/bun" /usr/local/bin/bun && ln -sf bun /usr/local/bin/bunx
+    fetch "https://raw.githubusercontent.com/oven-sh/bun/bun-v${BUN_VERSION}/LICENSE.md" "$t/bun.txt" "$BUN_LICENSE_SHA256"
+    install -d "$LICENSES"; install -m 644 "$t/bun.txt" "$LICENSES/bun.txt"
     done_ "bun-$BUN_VERSION"; fi
   # the languages (PC17), each in its own folder in /opt with its programs linked into /usr/local/bin; Python is apt's
   if ! have "go-$GO_VERSION"; then
@@ -212,16 +215,19 @@ install_claude() { local t="$1"
 # MCP looks in (its own revision's name) points there, so the MCP and `ade shot` find it with nothing to configure
 install_chromium() { local t="$1" d=/opt/chromium b=/opt/ms-playwright key full shell f
   if ! have "chromium-$CHROMIUM_VERSION"; then
+    # a Chromium somebody else put there stays: ours is known by the file .ade-computer in it
+    [ ! -e "$d" ] || [ -e "$d/.ade-computer" ] || die "$d is already there and is not from this script: move it away, then run this again"
     fetch "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/${CHROMIUM_RELEASE}/ungoogled-chromium-${CHROMIUM_VERSION}-${CHROMIUM_ARCH}_linux.tar.xz" "$t/chromium.tar.xz" "$(sha CHROMIUM)"
-    rm -rf "$d"; install -d "$d"; tar -xJf "$t/chromium.tar.xz" -C "$d" --strip-components=1 --no-same-owner; rm -f "$t/chromium.tar.xz"
-    rm -f "$d/chromedriver" "$d"/locales/*.pak.info; chmod -R a+rX "$d"
+    rm -rf "$d.ade-new"; install -d "$d.ade-new"; tar -xJf "$t/chromium.tar.xz" -C "$d.ade-new" --strip-components=1 --no-same-owner; rm -f "$t/chromium.tar.xz"
+    rm -f "$d.ade-new/chromedriver" "$d.ade-new"/locales/*.pak.info; : > "$d.ade-new/.ade-computer"; chmod -R a+rX "$d.ade-new"
+    rm -rf "$d"; mv "$d.ade-new" "$d"
     done_ "chromium-$CHROMIUM_VERSION"; fi
   key="chromium-$CHROMIUM_VERSION-mcp-$PLAYWRIGHT_MCP_VERSION"
   if ! have "$key"; then
     read -r full shell < <(python3 -c 'import json, sys
 r = {b["name"]: b["revision"] for b in json.load(open(sys.argv[1]))["browsers"]}
 print(r["chromium"], r["chromium-headless-shell"])' "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/browsers.json") || die "the Playwright MCP names no Chromium revision"
-    rm -rf "$b"/chromium-* "$b"/chromium_headless_shell-* "$b"/ffmpeg-*
+    rm -rf "$b/chromium-$full" "$b/chromium_headless_shell-$shell"
     install -d "$b/chromium-$full" "$b/chromium_headless_shell-$shell/chrome-headless-shell-linux$PW_ARCH"
     ln -sfn "$d" "$b/chromium-$full/chrome-linux$PW_ARCH"
     ln -sfn "$d/chrome" "$b/chromium_headless_shell-$shell/chrome-headless-shell-linux$PW_ARCH/chrome-headless-shell"
@@ -342,7 +348,7 @@ case "${1:-}" in
   --tools) install_tools ;;
   --desktop) install_desktop ;;
   --all) install_desktop; install_tools ;;
-  --claude) . "$here/versions.env"; t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT; install_claude "$t" ;;
+  --claude) . "$here/versions.env"; t=/var/cache/ade-computer-claude; rm -rf "$t"; install -d -m 700 "$t"; trap 'rm -rf "$t"' EXIT; install_claude "$t" ;;
   *) echo "usage: install.sh --tools | --desktop | --all | --claude" >&2; exit 2 ;;
 esac
 say "done ($1)"

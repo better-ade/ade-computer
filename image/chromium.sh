@@ -2,7 +2,8 @@
 # chromium: the open Chromium (ungoogled-chromium) for ade, from a terminal, the menu and a link alike: the desktop's
 # browser, and the same one the pinned Playwright MCP drives for the agents. Its sandbox stays on where this computer
 # can make a user namespace; where it cannot (Docker's default seccomp on a Linux kernel refuses them), it runs without
-# it, and a hostile page then runs as ade (README). There is no keyring here: its saved passwords stay in its profile
+# it, and a hostile page then runs as ade (README). It has no Safe Browsing: ungoogled-chromium takes Google's list of
+# dangerous sites out, so nothing warns about a known bad page. There is no keyring here: its saved passwords stay in its profile
 # (--password-store=basic).
 set -u
 c=/opt/chromium/chrome
