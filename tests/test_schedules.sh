@@ -5,7 +5,8 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 R="$(pwd)"; S="$R/image/schedules.sh"; FAILS=0; SUP=""
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ade-computer-sched-XXXXXX")" || exit 1; TMP="$(cd "$TMP" && pwd -P)"
-cleanup() { [ -z "$SUP" ] || kill "$SUP" 2> /dev/null; sleep 0.3; rm -rf "$TMP"; }
+cleanup() { local p; [ -z "$SUP" ] || kill "$SUP" 2> /dev/null
+  for p in $(cat "$TMP"/home-*/.agent-hub/*/schedule/lock/pid 2> /dev/null); do ps -o args= -p "$p" | grep -q 'bin/schedule run$' && kill -KILL "$p"; done; sleep 0.3; rm -rf "$TMP"; }
 trap cleanup EXIT
 fail() { echo "FAIL $T: $*"; FAILS=$((FAILS + 1)); }
 pass() { echo "ok   $T"; }
@@ -18,6 +19,7 @@ hub() { local h="$HOME/Project/my $1"; mkdir -p "$h/bin" "$HOME/.agent-hub/$1/sc
 #!/bin/bash
 echo "start \$* uid=\$(id -u) pwd=\$PWD" >> "$TMP/$1.calls"
 echo "a line from $1"
+mkdir -p "$HOME/.agent-hub/$1/schedule/lock"; echo \$\$ > "$HOME/.agent-hub/$1/schedule/lock/pid"
 [ -z "${2:-}" ] || exit ${2:-0}
 trap 'echo term >> "$TMP/$1.calls"; sleep 1; echo ended >> "$TMP/$1.calls"; exit 0' TERM
 while :; do sleep 0.1; done
@@ -29,7 +31,7 @@ started() { [ "$(starts "$1")" -ge "${2:-1}" ]; }
 has() { grep -q "$2" "$TMP/$1.calls" 2> /dev/null; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 fresh() { HOME="$TMP/home-$1"; export HOME; rm -f "$TMP"/*.calls; mkdir -p "$HOME"; }
-up() { ADE_COMPUTER_SCHEDULES_EVERY=1 ADE_COMPUTER_SCHEDULES_RETRY="${1:-1}" bash "$S" > "$TMP/out" 2>&1 & SUP=$!; }
+up() { cd "$HOME" || exit 1; ADE_COMPUTER_SCHEDULES_EVERY=1 ADE_COMPUTER_SCHEDULES_RETRY="${1:-1}" bash "$S" > "$TMP/out" 2>&1 & SUP=$!; cd "$R" || exit 1; }
 down() { kill -TERM "$SUP"; soon gone "$SUP" || fail "it does not stop on TERM"; wait "$SUP" 2> /dev/null; SUP=""; }
 
 # one runner for each recorded hub, in its folder, its lines in the hub's own log; none for a hub with no record
@@ -53,11 +55,36 @@ schedules_later_install() { T=schedules_later_install; local f0="$FAILS"
 schedules_again_after_wait() { T=schedules_again_after_wait; local f0="$FAILS"
   fresh again; hub bad 2; record bad; hub ok1; record ok1
   mkdir -p "$HOME/.agent-hub/moved/schedule" "$HOME/.agent-hub/nopath/schedule" "$HOME/.agent-hub/rel/schedule"
-  record moved; record nopath; record rel; echo "$HOME/Project/gone" > "$HOME/.agent-hub/moved/hub-path"; echo Project > "$HOME/.agent-hub/rel/hub-path"
+  record moved; record nopath; record rel; echo "$HOME/Project/gone" > "$HOME/.agent-hub/moved/hub-path"; hub rel; echo "Project/my rel" > "$HOME/.agent-hub/rel/hub-path"; record rel
   up 4; soon started bad || fail "the refusing hub was not tried"
   sleep 2; [ "$(starts bad)" = 1 ] || fail "tried again without the wait"
   soon started bad 2 || fail "never tried again"
   started ok1 && [ "$(starts ok1)" = 1 ] || fail "another hub's trouble reached this one"
+  [ ! -e "$TMP/rel.calls" ] || fail "a hub-path that is no absolute path was used"
+  grep -v '^ade-computer-schedules: ' "$TMP/out" && fail "a hub with no hub-path writes errors"
+  down; [ "$FAILS" = "$f0" ] && pass; }
+
+# the wait grows with each quick end; install writing the record again ends it; with no record a hub is not tried again
+schedules_wait_grows() { T=schedules_wait_grows; local f0="$FAILS" n
+  fresh grows; hub bad 2; record bad; up 2; soon started bad 3 || fail "not tried three times"   # at 0, 2 and 6 s: the next is at 12 s
+  sleep 3; [ "$(starts bad)" = 3 ] || fail "the wait does not grow"
+  down; rm "$TMP/bad.calls"; up 60; soon started bad || fail "not tried"; sleep 1.2
+  echo chat > "$TMP/new"; mv "$TMP/new" "$HOME/.agent-hub/bad/schedule/run"; soon started bad 2 || fail "a new install waits out the old delay"
+  down; rm "$TMP/bad.calls"; up; soon started bad || fail "not tried"; rm "$HOME/.agent-hub/bad/schedule/run"; sleep 1.2; n="$(starts bad)"
+  sleep 3; [ "$(starts bad)" = "$n" ] || fail "a hub whose record is gone is tried again"
+  down; [ "$FAILS" = "$f0" ] && pass; }
+
+# this script killed outright leaves its runners: the next one keeps each (no second one) and stops them at its own stop;
+# a stale lock naming another hub's runner does not count
+schedules_keep_a_left_runner() { T=schedules_keep_a_left_runner; local f0="$FAILS" p
+  fresh left; hub acme; record acme; up; soon started acme || fail "not started"; kill -KILL "$SUP"; wait "$SUP" 2> /dev/null
+  p="$(cat "$HOME/.agent-hub/acme/schedule/lock/pid")"; gone "$p" && fail "the test's runner is gone too"
+  up; sleep 2.5; [ "$(starts acme)" = 1 ] || fail "a second runner was started beside the one that was left"
+  hub beta; mkdir -p "$HOME/.agent-hub/beta/schedule/lock"; echo "$p" > "$HOME/.agent-hub/beta/schedule/lock/pid"; record beta
+  soon started beta || fail "another hub's runner was taken for this hub's"
+  down; has acme ended || fail "the stop does not reach, or does not wait for, the runner that was left"
+  up; soon started acme 2 || fail "not started after the stop"; kill -KILL "$SUP"; wait "$SUP" 2> /dev/null; up; sleep 1.5
+  kill -TERM "$(cat "$HOME/.agent-hub/acme/schedule/lock/pid")"; soon started acme 3 || fail "a kept runner that ends is not started again"
   down; [ "$FAILS" = "$f0" ] && pass; }
 
 # TERM reaches each runner, and this script ends only after they have
@@ -88,5 +115,5 @@ schedules_wired() { T=schedules_wired; local f0="$FAILS" b=image/start.sh
   [ "$(grep -n '^unset ADE_COMPUTER_PASSWORD$' "$b" | cut -d: -f1)" -lt "$(grep -n 'bin/ade-computer-schedules' "$b" | grep -v ':#' | head -1 | cut -d: -f1)" ] || fail "started before the password is unset"
   [ "$FAILS" = "$f0" ] && pass; }
 
-schedules_one_each; schedules_later_install; schedules_again_after_wait; schedules_stop; schedules_never_root; schedules_wired
+schedules_one_each; schedules_later_install; schedules_again_after_wait; schedules_wait_grows; schedules_keep_a_left_runner; schedules_stop; schedules_never_root; schedules_wired
 [ "$FAILS" = 0 ] && echo ok

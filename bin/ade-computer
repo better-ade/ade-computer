@@ -97,10 +97,10 @@ drv_shell() { local t=-i; [ -t 0 ] && [ -t 1 ] && t=-it; exec "$DOCKER" exec "$t
 # drv_list: one line per computer: name <TAB> state <TAB> port <TAB> age <TAB> task <TAB> project (it may be empty)
 drv_list() { "$DOCKER" ps -a --filter label=ade-computer.name \
   --format '{{.Label "ade-computer.name"}}	{{.State}}	{{.Label "ade-computer.port"}}	{{.RunningFor}}	{{.Label "ade-computer.task"}}	{{.Label "ade-computer.project"}}'; }
-# time_zone: this host's time zone by name (the hub's briefing hour is local time): TZ when it names one, else the one
+# time_zone: this host's time zone by name (the hub's briefing hour is local time): TZ when this host knows it, else the one
 # /etc/localtime links to; empty when neither does
 time_zone() { local z="${TZ:-}" ok='^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'
-  [[ "$z" =~ $ok ]] || { z="$(readlink "${ADE_COMPUTER_LOCALTIME:-/etc/localtime}" 2> /dev/null)"; case "$z" in */zoneinfo/*) z="${z##*/zoneinfo/}" ;; *) z="" ;; esac; }
+  [[ "$z" =~ $ok ]] && [ -f "/usr/share/zoneinfo/$z" ] || { z="$(readlink "${ADE_COMPUTER_LOCALTIME:-/etc/localtime}" 2> /dev/null)"; case "$z" in */zoneinfo/*) z="${z##*/zoneinfo/}" ;; *) z="" ;; esac; }
   [[ "$z" =~ $ok ]] && echo "$z"; return 0; }
 # drv_create <name> <image> <port> <cpus> <memory> <password file> <project dir or ""> <task or ""> <ephemeral 0|1>
 #   [<pull>]: the container, started. Its own network first, so it shares none with another computer; a run that fails
@@ -109,7 +109,7 @@ drv_create() { local n="$1" img="$2" port="$3" cpus="$4" mem="$5" pw="$6" proj="
   [ "$eph" = 0 ] || rs=no
   if ! "$DOCKER" network inspect "$(net "$n")" > /dev/null 2>&1; then
     "$DOCKER" network create --label "ade-computer.name=$n" "$(net "$n")" > /dev/null || return 1; made=1; fi
-  a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart "$rs"
+  a=(run -d --name "$(ctr "$n")" --hostname "$n" --restart "$rs" --stop-timeout 20
      --label "ade-computer.name=$n" --label "ade-computer.port=$port" --label "ade-computer.project=$proj"
      --label "ade-computer.task=$task" --label "ade-computer.image=$img" --network "$(net "$n")"
      --mount "type=volume,src=$(vol "$n"),dst=/home/ade"
@@ -315,6 +315,8 @@ cmd_rm() { local name="${1:-}" keep=0 yes=0 what
     has_tty || die 2 "rm asks first and there is no terminal to ask at; add --yes to remove $name$([ "$keep" = 1 ] || echo " and its home")"
     ask "$what Type yes:" || { say "nothing removed"; return 0; }
   else say "$what (--yes)"; fi
+  # a home that stays: its hubs' jobs end first, as at a stop (a stop that fails does not keep the computer)
+  [ "$keep" = 0 ] || [ "$(drv_state "$name")" != running ] || drv_stop "$name" || true
   [ -z "$(drv_state "$name")" ] || drv_remove "$name" || die 1 "docker could not remove $(ctr "$name")"
   if [ "$keep" = 0 ]; then
     ! drv_home_exists "$name" || drv_remove_home "$name" || die 1 "docker could not remove $(vol "$name")"

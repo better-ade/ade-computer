@@ -569,6 +569,11 @@ IN
   docker exec "$d" bash -c 'kill -KILL "$(pgrep -xf "/bin/bash /usr/local/bin/ade-computer-schedules")"'; sleep 5
   [ "$(docker inspect -f '{{.State.Running}}' "$d")" = true ] || fail "the end of the schedules took the desktop down"
   docker exec "$d" pgrep -xf '/bin/bash /usr/local/bin/ade-computer-schedules' > /dev/null || fail "they were not started again"
+  # the runner that was left is kept, not doubled, and a plain docker stop (no -t) ends it in time
+  sleep 12; calls_are 'start run ade JST,ended,start run ade JST,' || fail "a second runner beside the one that was left: $(docker exec "$d" cat /home/ade/calls 2>&1)"
+  docker stop "$d" > /dev/null; [ "$(docker inspect -f '{{.State.ExitCode}}' "$d")" = 0 ] || fail "the last stop is not exit 0"
+  docker start "$d" > /dev/null; sleep 2; docker exec "$d" head -4 /home/ade/calls | tail -1 | grep -qx ended || fail "the stop did not reach the runner that was left"
+  [ "$(docker exec -e TZ=Asia/Calcutta "$d" date +%Z)" = IST ] || fail "an old zone name is silently UTC"
   [ "$FAILS" = "$f0" ] && pass; }
 
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret

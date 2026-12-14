@@ -78,6 +78,8 @@ x11-utils
 novnc
 websockify
 tini
+# the zone names a host may still use (Asia/Calcutta, Europe/Kiev, US/Pacific); without them such a TZ is silently UTC
+tzdata-legacy
 # the health check asks noVNC over http; openssl makes x11vnc's password file
 curl
 openssl

@@ -5,6 +5,7 @@
 - The hub's schedule and its Telegram chat run on the computer (CT1): after `bin/schedule install` in a hub, the start
   script keeps `bin/schedule run` for it, with no terminal open, and starts it again after a restart. A new computer gets
   this machine's time zone. Needs ade-brain with `bin/schedule run`.
+  `docker stop`, and `rm --keep-home`, give the hub's jobs 20 seconds to end. Old zone names (Asia/Calcutta) work.
 
 ## 0.1.7
 

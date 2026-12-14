@@ -30,9 +30,11 @@ breaking change and needs a new major version.
   which looks every 10 seconds for `~/.agent-hub/<name>/schedule/run` and keeps one `<hub>/bin/schedule run` for each, as
   `ade`, never as root; the hub's folder is the one absolute path in `~/.agent-hub/<name>/hub-path`. Its lines go to
   `~/.agent-hub/<name>/logs/schedule.log`. A runner that ends is tried again after a minute, up to ten when it keeps
-  ending at once. It is no part of the desktop: it has no say in the health check, and its end never takes the
-  container down. A stop sends each runner TERM and waits up to 15 seconds for it, so a stop needs `docker stop -t 20`
-  or more. The other side of this contract is ade-brain's `.ade/context/platform.md`.
+  ending at once, or as soon as `install` writes `schedule/run` again. When this
+  part itself was killed, the next one keeps a runner that is still there (the pid in `schedule/lock/pid`, while that is a
+  `bin/schedule run`). It is no part of the desktop: it has no say in the health check, and its end never takes the
+  container down. A stop sends each runner TERM and waits up to 15 seconds for it, so a container needs a
+  stop timeout of 20 seconds or more (the launcher sets `--stop-timeout 20`). The other side of this contract is ade-brain's `.ade/context/platform.md`.
 - **Health:** `HEALTHCHECK` runs `/usr/local/bin/ade-computer-health` (exit 0 = the display, the XFCE session, the XFCE
   panel and desktop processes, the VNC server and noVNC all answer). A launcher waits for `healthy` before it prints the address.
 - **Marker:** `/etc/ade-computer`, one line: the version (this repo's `VERSION`). Written by `install.sh --tools` in the
@@ -77,7 +79,7 @@ breaking change and needs a new major version.
 - **Password:** `~/.config/ade/computers/<name>/password` (folder 0700; file 0600, 24 random letters and digits),
   mounted read-only at `/run/ade-computer/password` (from PC3: inside a tmpfs at `/run/ade-computer`) with `ADE_COMPUTER_PASSWORD_FILE` naming that path, and
   `ADE_COMPUTER_ORIGINS=http://127.0.0.1:<port> http://localhost:<port>`; and `TZ`, this machine's time zone by name,
-  when it has one (CT1). Every folder level the launcher uses is checked
+  when it has one (CT1; a `TZ` this machine does not know is not passed). Every folder level the launcher uses is checked
   (no link, no file) before it is made or changed. The password is made from bounded reads of `/dev/urandom` (it does
   not depend on SIGPIPE). On a Linux host
   whose user is not uid 1000 the file is 0640 and the container gets `--group-add <this user's gid>` so `ade` can read

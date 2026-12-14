@@ -34,7 +34,7 @@ at_tty() { local a="$1"; shift
 # with the default limits (any flag added or changed fails the comparison)
 want_run() { local g=""; [ -z "${4:-}" ] || g="--group-add $4 "
   local b=""; [ -z "$3" ] || b="--mount type=bind,src=$3,dst=/home/ade/Project/$(basename "$3") "
-  printf '%s' "run -d --name ade-computer-$1 --hostname $1 --restart unless-stopped --label ade-computer.name=$1 --label ade-computer.port=$2 --label ade-computer.project=$3 --label ade-computer.task= --label ade-computer.image=ade-computer:dev --network ade-computer-$1-net --mount type=volume,src=ade-computer-$1-home,dst=/home/ade --mount type=tmpfs,dst=/run/ade-computer,tmpfs-mode=0755 --mount type=bind,src=$HOME/.config/ade/computers/$1/password,dst=/run/ade-computer/password,readonly -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password -e ADE_COMPUTER_ORIGINS=http://127.0.0.1:$2 http://localhost:$2 -e TZ=Asia/Tokyo -p 127.0.0.1:$2:6080 --cpus 2 --memory 4g --shm-size 1g ${b}${g}-- ade-computer:dev "; }
+  printf '%s' "run -d --name ade-computer-$1 --hostname $1 --restart unless-stopped --stop-timeout 20 --label ade-computer.name=$1 --label ade-computer.port=$2 --label ade-computer.project=$3 --label ade-computer.task= --label ade-computer.image=ade-computer:dev --network ade-computer-$1-net --mount type=volume,src=ade-computer-$1-home,dst=/home/ade --mount type=tmpfs,dst=/run/ade-computer,tmpfs-mode=0755 --mount type=bind,src=$HOME/.config/ade/computers/$1/password,dst=/run/ade-computer/password,readonly -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password -e ADE_COMPUTER_ORIGINS=http://127.0.0.1:$2 http://localhost:$2 -e TZ=Asia/Tokyo -p 127.0.0.1:$2:6080 --cpus 2 --memory 4g --shm-size 1g ${b}${g}-- ade-computer:dev "; }
 pw_group() { [ "$(want_pw_mode)" = 640 ] && id -g; }
 # runport: the host port of the last run (the first free one from 6080 on this machine)
 runport() { runcall | sed -n 's/.* -p 127\.0\.0\.1:\([0-9]*\):6080 .*/\1/p'; }
@@ -163,13 +163,13 @@ except subprocess.TimeoutExpired:
   [ "$(cat "$d/password")" = "$pw" ] || fail "a restart changed the password"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# CT1: the computer runs in this host's time zone: TZ when it names a zone, else the zone /etc/localtime links to; a
+# CT1: the computer runs in this host's time zone: TZ when this host knows that zone, else the zone /etc/localtime links to; a
 # value that is no zone name is never passed on
 up_time_zone() { T=up_time_zone; local f0="$FAILS" z
   fresh tz; TZ=Europe/Paris ac up a --image ade-computer:dev; runcall | grep -q -- ' -e TZ=Europe/Paris ' || fail "TZ is not passed: $(runcall)"
   ln -s /var/db/timezone/zoneinfo/America/Argentina/Salta "$TMP/lt"
-  for z in "" "../../etc/passwd" ":/etc/localtime" "A B"; do rm -rf "$FAKE_DOCKER_DIR"/c/*
-    TZ="$z" ADE_COMPUTER_LOCALTIME="$TMP/lt" ac up "b${#z}" --image ade-computer:dev
+  for z in "" "../../etc/passwd" ":/etc/localtime" "A B" Foo Not/AZone Asia; do rm -rf "$FAKE_DOCKER_DIR"/c/*
+    TZ="$z" ADE_COMPUTER_LOCALTIME="$TMP/lt" ac up b --image ade-computer:dev
     runcall | grep -q -- ' -e TZ=America/Argentina/Salta ' || fail "TZ='$z' does not fall back to the host's zone: $(runcall)"; done
   TZ="" ADE_COMPUTER_LOCALTIME="$TMP/none" ac up c --image ade-computer:dev; [ "$RC" = 0 ] || fail "no zone stops up: $ERR"
   runcall | grep -q -- ' -e TZ=' && fail "a zone is passed when none is known: $(runcall)"
@@ -248,6 +248,7 @@ rm_asks() { T=rm_asks; local f0="$FAILS"
   # --keep-home --yes: the container goes, the volume stays
   : > "$FAKE_DOCKER_DIR/calls"; ac rm web2 --keep-home --yes
   [ "$RC" = 0 ] && calls | grep -q '^rm -f ade-computer-web2 $' || fail "rm --keep-home --yes does not remove the container"
+  [ "$(calls | grep -E '^(stop|rm) ' | head -1 | cut -d" " -f1)" = stop ] || fail "rm --keep-home does not let the hubs' jobs end first: $(calls)"
   calls | grep -q '^volume rm' && fail "rm --keep-home removed the home"
   printf '%s\n' "$OUT" | grep -q 'ade-computer-web2-home is kept' || fail "rm --keep-home does not say the home is kept"
   ac rm nope --yes; [ "$RC" = 4 ] || fail "rm of a computer that does not exist is not exit 4"
