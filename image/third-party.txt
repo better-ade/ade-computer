@@ -1,0 +1,64 @@
+What is in the ADE Computer image, and under which licence
+==========================================================
+
+ADE Computer itself (the scripts that build and run it) is MIT: https://ade.ardata.tech
+It is built on Ubuntu 24.04. It is not a product of Canonical, Google, Microsoft, Anthropic or any project named here,
+and none of them endorses it. Every program below is as its publisher released it, unchanged. The exact versions are in
+/usr/local/lib/ade-computer/versions.env, under the names in brackets.
+
+Ubuntu's own packages (the desktop, noVNC, LibreOffice, Python, git, PuTTY and the rest of packages.txt) keep their
+licences in /usr/share/doc/<package>/copyright. Their sources: `apt-get source <package>`, or https://launchpad.net/ubuntu
+
+Node.js (NODE_VERSION)                  MIT, and its parts' own
+                                        /usr/local/share/ade-computer/licenses/node.txt
+                                        https://github.com/nodejs/node
+Bun (BUN_VERSION)                       MIT; holds JavaScriptCore (LGPL-2.1) and others
+                                        https://bun.com/docs/project/license   https://github.com/oven-sh/bun
+Go (GO_VERSION)                         BSD-3-Clause; /opt/go-<version>/LICENSE   https://go.dev
+Rust (RUST_VERSION)                     MIT or Apache-2.0; /opt/rust-<version>/share/doc   https://github.com/rust-lang/rust
+Java, Eclipse Temurin (JAVA_VERSION)    GPL-2.0 with the Classpath Exception; /opt/java/legal
+                                        https://github.com/adoptium/jdk25u   https://adoptium.net
+gitleaks (GITLEAKS_VERSION)             MIT; /usr/local/share/ade-computer/licenses/gitleaks.txt
+                                        https://github.com/gitleaks/gitleaks
+ade (ADE_CLI_VERSION)                   MIT; https://github.com/better-ade/ade-cli
+ADE terminal (ADE_TERMINAL_VERSION)     MIT; https://github.com/better-ade/ade-terminal
+Playwright MCP (PLAYWRIGHT_MCP_VERSION) Apache-2.0; /usr/local/lib/node_modules/@playwright/mcp/LICENSE
+                                        https://github.com/microsoft/playwright-mcp
+Gemini CLI (GEMINI_CLI_VERSION)         Apache-2.0; /usr/local/lib/node_modules/@google/gemini-cli/LICENSE
+                                        https://github.com/google-gemini/gemini-cli
+DBeaver Community (DBEAVER_VERSION)     Apache-2.0; /usr/share/dbeaver-ce/licenses   https://github.com/dbeaver/dbeaver
+VSCodium (VSCODIUM_VERSION)             MIT; /usr/share/codium/resources/app/LICENSE.txt and ThirdPartyNotices.txt
+                                        https://github.com/VSCodium/vscodium
+Chromium (CHROMIUM_VERSION)             BSD-3-Clause (below), and its parts' own: open chrome://credits in it
+                                        the build is ungoogled-chromium's, without Google's services
+                                        https://github.com/ungoogled-software/ungoogled-chromium-portablelinux
+                                        https://source.chromium.org
+
+Not in the image: Claude Code (CLAUDE_VERSION). It is Anthropic's, under Anthropic's own terms, and not open source. A new
+computer downloads it from Anthropic when it first starts; using it is between you and Anthropic:
+https://code.claude.com/docs/en/legal-and-compliance
+
+
+Chromium
+--------
+Copyright 2015 The Chromium Authors
+Copyright (c) 2015-2026, The ungoogled-chromium Authors
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+   * Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+disclaimer.
+   * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials provided with the distribution.
+   * Neither the name of Google LLC, the name of the copyright holder, nor the names of its contributors may be used to
+endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

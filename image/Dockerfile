@@ -6,7 +6,7 @@ FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d150
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY install.sh packages.txt start.sh health.sh schedules.sh terminal.sh start-here.sh novnc-proxy.py /usr/local/lib/ade-computer/
 RUN bash /usr/local/lib/ade-computer/install.sh --desktop
-COPY versions.env chromium.sh code.sh brave.sh apps.sh /usr/local/lib/ade-computer/
+COPY versions.env chromium.sh code.sh apps.sh third-party.txt /usr/local/lib/ade-computer/
 RUN ADE_COMPUTER_IMAGE=1 bash /usr/local/lib/ade-computer/install.sh --tools
 ENV LANG=C.UTF-8 DISPLAY=:1 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 \
     ADE_NO_CLAUDE_UPDATE=1 JAVA_HOME=/opt/java

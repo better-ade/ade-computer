@@ -3,7 +3,7 @@
 Run inside the image. A finding does not count when its file is, byte for byte, a file of an installed package: its
 path and its md5 are in that package's own list (/var/lib/dpkg/info/<package>.md5sums). Such a file is the publisher's,
 the same for everyone who installs the package (the apt archive's, or a .deb checked against its pinned sha256): the
-default rules match public telemetry keys, test vectors and key-shaped names in VS Code, DBeaver's Java, numpy and the
+default rules match public telemetry keys, test vectors and key-shaped names in VSCodium, DBeaver's Java, numpy and the
 like. Everything else counts: any file the build wrote or changed, and any file no package lists.
 Prints one line per finding that counts (rule, file, line; never the match) and exits 1 when there is one.
 """

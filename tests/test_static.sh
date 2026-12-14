@@ -101,7 +101,7 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   grep -Eq 'runs-on: ubuntu-[0-9]' "$c" || fail "ci does not name an Ubuntu runner"
   grep -Eq 'runs-on: (macos|windows)' "$c" "$r" && fail "a job runs on a runner that is not Ubuntu"
   # ci never publishes
-  grep -Eq 'ghcr\.io|docker login|--push|push: true|packages: write' "$c" && fail "ci can publish an image"
+  grep -Eq 'ghcr\.io|docker\.io|DOCKERHUB|docker login|--push|push: true|packages: write' "$c" && fail "ci can publish an image"
   # publishing: only the release workflow, never from a pull request, only for the tag the release made at this commit
   grep -q 'ghcr.io/better-ade/ade-computer' "$r" || fail "the release does not publish ghcr.io/better-ade/ade-computer"
   grep -Eq 'pull_request' "$r" && fail "the release workflow runs on pull requests"
@@ -110,7 +110,7 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   grep -q "if: github.ref == 'refs/heads/main'" "$r" || fail "publishing is not held to main"
   grep -q 'git rev-list -n 1 "v$V"' "$r" && grep -q '"$GITHUB_SHA"' "$r" || fail "publishing does not check that the released tag is this commit"
   grep -q 'packages: write' "$r" || fail "the publish job has no packages: write"
-  # the package stays private: nothing changes its visibility
+  # the ghcr.io copy stays private: nothing changes its visibility (Docker Hub's is the public one: static_release)
   grep -Eqi 'visibility|/packages/.*public' "$r" && fail "the release changes the package's visibility"
   [ "$(grep -c 'packages: write' "$r")" = 1 ] || fail "packages: write is given more than once"
   # the image outgrew a stock runner's disk: each job that builds it frees the disk first
@@ -167,12 +167,15 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
     printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { fail "$n is not a release version: '$v'"; continue; }
     ! older "$v" "$floor" || fail "$n is $v, older than $floor"
   done <<'EOF'
-ADE_CLI_VERSION 0.2.23
+ADE_CLI_VERSION 0.2.24
 CLAUDE_VERSION 2.1.332
 ADE_TERMINAL_VERSION 0.39.1
-ADE_COMPUTER_VERSION 0.1.8
-BRAVE_VERSION 1.101.63
+ADE_COMPUTER_VERSION 0.1.9
+VSCODIUM_VERSION 1.143.17232
 EOF
+  # PC18: the browser's version is Chromium's four numbers and the build's own, and it is at least PC18's Chromium
+  for n in CHROMIUM_VERSION CHROMIUM_RELEASE; do pin "$n" | grep -Eq '^[0-9]+(\.[0-9]+){3}-[0-9]+$' || fail "$n is not <Chromium's version>-<build>: '$(pin "$n")'"; done
+  v="$(pin CHROMIUM_VERSION)"; [ "${v%%.*}" -ge 159 ] 2> /dev/null || fail "CHROMIUM_VERSION is $v, older than 159"
   # every tool's version has its hash (this repo's own version has none; the Playwright MCP is checked by npm against
   # the registry only, as PC1 made it)
   for n in $(grep -Eo '^[A-Z0-9_]+_VERSION=' "$V" | sed 's/_VERSION=$//'); do
@@ -236,38 +239,82 @@ image_has_gemini() { T=image_has_gemini; local f0="$FAILS" bad block pk ck xk lk
     fail "gemini on PATH is not the tarball's own bin (bundle/gemini.js)"
   [ "$FAILS" = "$f0" ] && pass; }
 
-browser_on_desktop() { T=browser_on_desktop; local f0="$FAILS" part m
-  # PC7: Brave is the desktop's browser, in the image only. The image-only end of install_apps (after its
+browser_on_desktop() { T=browser_on_desktop; local f0="$FAILS" part m k
+  # PC18: one open Chromium is the desktop's browser and the agents'. The image-only end of install_apps (after its
   # `[ "$IMAGE" = 1 ] || return 0`) makes its menu entry (the start script copies it to the Desktop) and makes it where
-  # links open; the image-only block installs its wrapper and its policies
+  # links open; the image-only end of install_chromium installs its wrapper and its policies
   part="$(sed -n '/^install_apps() {/,/^}$/p' "$I" | sed -n '/^  \[ "\$IMAGE" = 1 \] || return 0$/,$p')"
   [ -n "$part" ] || { fail "install_apps has no image-only end"; return; }
-  printf '%s\n' "$part" | grep -qxF '  entry brave "Brave" "/usr/local/bin/brave %U" /opt/brave.com/brave/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"' ||
-    fail "no Brave menu entry running the wrapper, for the web's MIME types"
+  printf '%s\n' "$part" | grep -qxF '  entry chromium "Chromium" "/usr/local/bin/chromium %U" /opt/chromium/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"' ||
+    fail "no Chromium menu entry running the wrapper, for the web's MIME types"
   sed -n '/^entry() {/,/; }$/p' "$I" | grep -qF '${6:+"MimeType=$6"}' || fail "entry does not write a MimeType line"
-  printf '%s\n' "$part" | grep -qxF '  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/brave 200' ||
+  printf '%s\n' "$part" | grep -qxF '  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/chromium 200' ||
     fail "x-www-browser is not the wrapper"
   printf '%s\n' "$part" | grep -qF '> /etc/xdg/mimeapps.list' || fail "the defaults are not in /etc/xdg/mimeapps.list"
   for m in x-scheme-handler/http x-scheme-handler/https text/html; do
-    printf '%s\n' "$part" | grep -qF "'$m=ade-computer-brave.desktop'" || fail "links of $m do not open in Brave's entry"; done
-  # the install, before install_apps (whose x-www-browser needs the wrapper): the pinned zip through fetch (its sha256 per
-  # architecture), image only, its cron job removed; then the wrapper and the policies
-  grep -qF 'if [ "$IMAGE" = 1 ]; then install_brave "$t"; fi' "$I" || fail "Brave is not installed in the image only"
-  awk '/^  if \[ "\$IMAGE" = 1 \]; then install_brave "\$t"; fi$/ { b = NR } /^  install_apps "\$t"$/ { a = NR }
-    END { exit !(b && a && b < a) }' "$I" || fail "install_brave does not run before install_apps"
-  m="$(sed -n '/^install_brave() {/,/^}$/p' "$I")"
-  printf '%s\n' "$m" | grep -qF 'fetch "https://github.com/brave/brave-browser/releases/download/v${BRAVE_VERSION}/brave-browser-${BRAVE_VERSION}-linux-${ARCH}.zip" "$t/brave.zip" "$(sha BRAVE)"' ||
-    fail "Brave is not the pinned release zip, checked against its sha256"
-  printf '%s\n' "$m" | grep -qF 'rm -rf "$d/cron"' || fail "Brave's cron job (its apt repository) is kept"
-  printf '%s\n' "$m" | grep -v '^ *#' | grep -Eq 'apt_local|apt-get|\.deb' && fail "Brave is installed from apt or a .deb"
-  printf '%s\n' "$m" | grep -qF 'install -m 755 "$here/brave.sh" /usr/local/bin/brave' || fail "the brave wrapper is not on PATH"
-  for k in BraveP3AEnabled BraveStatsPingEnabled BraveWebDiscoveryEnabled MetricsReportingEnabled DefaultBrowserSettingEnabled; do
-    printf '%s\n' "$m" | grep -qF "\"$k\": false" || fail "Brave's policies do not turn off $k"; done
-  printf '%s\n' "$m" | grep -qF '> /etc/brave/policies/managed/ade-computer.json' || fail "Brave's policies are not its managed policies"
-  grep -qx 'COPY versions.env chromium.sh code.sh brave.sh apps.sh /usr/local/lib/ade-computer/' "$D" || fail "the Dockerfile does not copy brave.sh"
+    printf '%s\n' "$part" | grep -qF "'$m=ade-computer-chromium.desktop'" || fail "links of $m do not open in Chromium's entry"; done
+  # the install, before install_apps (whose x-www-browser needs the wrapper): the pinned archive through fetch (its
+  # sha256 per architecture), then, image only, the wrapper and the policies
+  awk '/^  install_chromium "\$t"$/ { b = NR } /^  install_apps "\$t"$/ { a = NR } END { exit !(b && a && b < a) }' "$I" ||
+    fail "install_chromium does not run before install_apps"
+  m="$(sed -n '/^install_chromium() {/,/^}$/p' "$I")"
+  printf '%s\n' "$m" | grep -qF 'fetch "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/${CHROMIUM_RELEASE}/ungoogled-chromium-${CHROMIUM_VERSION}-${CHROMIUM_ARCH}_linux.tar.xz" "$t/chromium.tar.xz" "$(sha CHROMIUM)"' ||
+    fail "Chromium is not the pinned release archive, checked against its sha256"
+  printf '%s\n' "$m" | grep -v '^ *#' | grep -Eq 'apt_local|apt-get|\.deb' && fail "Chromium is installed from apt or a .deb"
+  part="$(printf '%s\n' "$m" | sed -n '/^  \[ "\$IMAGE" = 1 \] || return 0$/,$p')"
+  printf '%s\n' "$part" | grep -qF 'install -m 755 "$here/chromium.sh" /usr/local/bin/chromium' || fail "the chromium wrapper is not on PATH, in the image only"
+  for k in MetricsReportingEnabled DefaultBrowserSettingEnabled; do
+    printf '%s\n' "$part" | grep -qF "\"$k\": false" || fail "Chromium's policies do not turn off $k"; done
+  printf '%s\n' "$part" | grep -qF '> /etc/chromium/policies/managed/ade-computer.json' || fail "Chromium's policies are not its managed policies"
+  grep -qx 'COPY versions.env chromium.sh code.sh apps.sh third-party.txt /usr/local/lib/ade-computer/' "$D" || fail "the Dockerfile does not copy the wrappers and third-party.txt"
   m="$(sed -n '/^- \*\*Browser:\*\*/,/^- \*\*[A-Z]/p' README.md | sed '$d' | tr '\n' ' ')"
-  printf '%s\n' "$m" | grep -q 'Brave' && printf '%s\n' "$m" | grep -q 'in the menu and on the Desktop' && printf '%s\n' "$m" | grep -q 'opens links' ||
-    fail "README does not say Brave is in the menu and on the Desktop and opens links"
+  printf '%s\n' "$m" | grep -q 'Chromium' && printf '%s\n' "$m" | grep -q 'in the menu and on the Desktop' && printf '%s\n' "$m" | grep -q 'opens links' ||
+    fail "README does not say Chromium is in the menu and on the Desktop and opens links"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: nothing that may not be in a public image: not VS Code, Brave or a Google-built browser, and not Claude Code,
+# which a started computer downloads itself. The start script may name the old launchers it clears away; comments may too.
+static_open_only() { T=static_open_only; local f0="$FAILS" bad f
+  bad="$(for f in $(build_files) "$V" "$P"; do grep -v '^ *#' "$f" | grep -Ein 'brave|VSCODE_|visual.?studio|packages\.microsoft\.com|google-chrome|chrome-for-testing|playwright.*install|install-browser' |
+    grep -vE 'ade-computer-brave\.desktop"$|Name=Visual Studio Code|com\.visualstudio\.CodeOSS' | sed "s|^|$f: |"; done)"
+  [ -z "$bad" ] || fail "the build names a program that may not be published: $bad"
+  [ ! -e image/brave.sh ] || fail "image/brave.sh is still there"
+  [ "$(grep -v '^ *#' "$I" | grep -c 'install_claude "\$t"')" = 2 ] && grep -qxF '  [ "$IMAGE" = 1 ] || install_claude "$t"' "$I" ||
+    fail "install.sh installs Claude Code in the image build"
+  grep -Eq '^  --claude\) .*install_claude "\$t" ;;$' "$I" || fail "install.sh has no --claude part"
+  grep -Eq -- '--claude' "$D" && fail "the Dockerfile downloads Claude Code"
+  grep -q 'sudo -n bash /usr/local/lib/ade-computer/install\.sh --claude' image/start.sh || fail "a started computer does not download Claude Code"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: the release pushes to Docker Hub (public) and ghcr.io (private), after the release job (the image tests and the
+# secret scan). The Docker Hub token is a GitHub secret that only the publish job names, given to docker on standard input.
+static_release() { T=static_release; local f0="$FAILS" r=.github/workflows/release.yml bad n
+  for n in 'ghcr.io/better-ade/ade-computer' 'docker.io/betterade/ade-computer'; do
+    grep -qF "\"$n:\$V\"" "$r" && grep -q -- "-t $n:latest" "$r" || fail "the release does not push $n:<version> and :latest"; done
+  awk '/^  publish:$/ { p = 1 } /^  [a-z]+:$/ && !/^  publish:$/ { p = 0 } /DOCKERHUB|secrets\./ && !p { exit 1 }' "$r" || fail "a job other than publish sees a Docker Hub secret"
+  bad="$(sed -n '/^  release:$/,/^  publish:$/p' "$r" | grep 'secrets:' || true)"; [ -z "$bad" ] || fail "the release job is given secrets: $bad"
+  sed -n '/^  publish:$/,$p' "$r" | grep -qx '    needs: release' || fail "publishing does not wait for the image tests"
+  # the token: in the environment, tested for being there, and piped to docker login; nowhere else
+  bad="$(grep 'DOCKERHUB_TOKEN' "$r" | grep -vxF '          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"' |
+    grep -vxF '          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then' |
+    grep -vF 'echo "::notice::no Docker Hub secrets' |
+    grep -vxF "            printf '%s' \"\$DOCKERHUB_TOKEN\" | docker login docker.io -u \"\$DOCKERHUB_USERNAME\" --password-stdin" || true)"
+  [ -z "$bad" ] || fail "the Docker Hub token is used other than on docker login's standard input: $bad"
+  grep -q 'docker login docker\.io .*--password-stdin' "$r" || fail "the release does not sign in to Docker Hub on standard input"
+  grep -Eq 'docker login.* (-p|--password)[ =]' "$r" && fail "a registry password is on a command line"
+  # the launcher and the README name the public image
+  grep -q 'betterade/ade-computer:${VERSION:-latest}' bin/ade-computer || fail "the launcher's default image is not the one on Docker Hub"
+  grep -q "docker pull betterade/ade-computer:$(tr -d ' \n' < VERSION)\$" README.md || fail "README does not say how to pull this version"
+  grep -q 'docker login' README.md && fail "README still asks for a registry sign-in"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: the notice in the image names every program of versions.env by its pin
+static_third_party() { T=static_third_party; local f0="$FAILS" n t=image/third-party.txt
+  [ -f "$t" ] || { fail "$t is missing"; return; }
+  for n in $(grep -Eo '^[A-Z0-9_]+_VERSION=' "$V" | tr -d '='); do [ "$n" = ADE_COMPUTER_VERSION ] && continue
+    grep -qF "($n)" "$t" || fail "$t does not name $n's program"; done
+  for n in $(grep -Eo '\([A-Z0-9_]+_VERSION\)' "$t" | tr -d '()' | sort -u); do grep -q "^$n=" "$V" || fail "$t names $n, which is no pin"; done
+  grep -qF 'install -D -m 644 "$here/third-party.txt" /usr/local/share/ade-computer/third-party.txt' "$I" || fail "the notice is not in the image"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # PC12: the ADE terminal on every architecture (its release has a .deb for amd64 and arm64 from v0.34.1). No line of
@@ -331,5 +378,5 @@ languages_listed() { T=languages_listed; local f0="$FAILS" n p bad tools
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
-pdf_office_listed; many_engagements; languages_listed
+pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party
 [ "$FAILS" = 0 ] && echo ok

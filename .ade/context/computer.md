@@ -4,8 +4,8 @@ What other code relies on (the launcher in this repo, and later `ade computer` i
 breaking change and needs a new major version.
 
 ## The image (PC1)
-- **Name:** `ghcr.io/better-ade/ade-computer:<version>` (and `:latest`), a private package, published only by the
-  release workflow for the version in `VERSION`. A local build: `docker build -t ade-computer image`.
+- **Name:** `docker.io/betterade/ade-computer:<version>` (and `:latest`), public, with a private copy at
+  `ghcr.io/better-ade/ade-computer`; both published only by the release workflow for the version in `VERSION`. A local build: `docker build -t ade-computer image`.
 - **Platforms:** `linux/amd64`, `linux/arm64`, from one Dockerfile.
 - **User:** `ade`, uid 1000, gid 1000, sudo without a password. The image's `USER` is `ade`; nothing runs as root.
 - **Home:** `/home/ade` is a `VOLUME`. Projects go under `/home/ade/Project/<name>`.
@@ -39,17 +39,21 @@ breaking change and needs a new major version.
   panel and desktop processes, the VNC server and noVNC all answer). A launcher waits for `healthy` before it prints the address.
 - **Marker:** `/etc/ade-computer`, one line: the version (this repo's `VERSION`). Written by `install.sh --tools` in the
   image and on a plain machine alike, so `ade` can tell it runs in an ADE Computer.
-- **Inside:** `ade` (ade-cli release pinned in `image/versions.env`), `claude` (pinned; `DISABLE_AUTOUPDATER=1` and
-  `ADE_NO_CLAUDE_UPDATE=1` in the image; no login), `gemini` (the Gemini CLI, pinned with npm's sha512 integrity; in
+- **Inside:** `ade` (ade-cli release pinned in `image/versions.env`), `gemini` (the Gemini CLI, pinned with npm's sha512 integrity; in
   the image `/etc/gemini-cli/settings.json` turns off its self-update, its update check and its usage statistics; no
-  sign-in, no key),
-  `chromium` (Playwright's, for the agents, headless or on the desktop), `brave` (Brave, the desktop's browser, image
-  only: its release zip pinned in `image/versions.env`, in `/opt/brave.com/brave`; the default for links, through
-  `x-www-browser` and `/etc/xdg/mimeapps.list`; `/etc/brave/policies/managed/ade-computer.json` turns off its usage
-  pings and statistics and its default-browser check), `atril` (Atril, the PDF viewer) and LibreOffice Writer, Calc
+  sign-in, no key), `chromium` (ungoogled-chromium, the one browser,
+  pinned in `image/versions.env`, in `/opt/chromium`; the agents' Playwright finds it through `/opt/ms-playwright`; the
+  default for links, through `x-www-browser` and `/etc/xdg/mimeapps.list`;
+  `/etc/chromium/policies/managed/ade-computer.json` turns off its usage reports and its default-browser check), `code`
+  (VSCodium, image only), `atril` (Atril, the PDF viewer) and LibreOffice Writer, Calc
   and Impress (`soffice`; no Base, no Java; in the image the defaults for PDFs and for OpenDocument and Microsoft
   Office documents, through `/etc/xdg/mimeapps.list`), and the tools of `image/packages.txt` and `image/versions.env`.
   `ade-computer-apps` lists the desktop apps and says which this architecture lacks.
+- **Claude Code:** not in the image. A computer downloads it, at the pin in `image/versions.env`, when it first starts
+  (`install.sh --claude`, log `/tmp/ade-computer/claude.log`), so a caller waits for `/usr/local/bin/claude`.
+  `DISABLE_AUTOUPDATER=1` and `ADE_NO_CLAUDE_UPDATE=1` are set in the image. `install.sh --tools` on a plain machine
+  installs it at once.
+- **Licences:** `/usr/local/share/ade-computer/third-party.txt` names every bundled program, its licence and its source.
 - **Secrets:** none in the image, its history or its build arguments (there are no build arguments). The Claude login
   and the Gemini sign-in are made inside a computer and live in its home volume.
 - **Installing without Docker:** another driver (a plain Ubuntu 24.04 machine, a cloud desktop) installs with
@@ -57,7 +61,7 @@ breaking change and needs a new major version.
   `image/packages.txt` (sections `[tools]`, `[desktop]`) and `image/versions.env`, asks nothing, is safe to run again,
   and never removes a user (`ade` is uid 1000 when free, else the next free uid). A user `ade` it creates gets sudo
   without a password; an existing one keeps its rules. Image-only (`ADE_COMPUTER_IMAGE=1`): the container marker, the
-  `code`, `chromium` and `brave` wrappers on PATH, Brave and its policies and link defaults,
+  `code` and `chromium` wrappers on PATH, Chromium's policies and link defaults, `third-party.txt`,
   `/etc/profile.d/ade-computer.sh`, `/etc/gemini-cli/settings.json`, the apps' menu entries replaced, apt lists removed. A Node already in `/usr/local` on a plain machine is used, not replaced.
 
 ## The launcher (PC2): `bin/ade-computer`
@@ -91,7 +95,7 @@ breaking change and needs a new major version.
   the account's recorded home), the store, `~/.config`, `~/.ssh`, `~/.docker`, `~/.gnupg`, `~/.aws`, `~/.claude*`, the
   Docker socket's folder, `/`, `/etc`, `/run`, `/var/run`, `/var`, `/private/var`, `/private/etc`, `/Library`, `/System`,
   `/usr`, `/bin` or `/sbin`, or its path has a control character. A failed `docker run` leaves no container or network.
-- **Default image:** `ghcr.io/better-ade/ade-computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
+- **Default image:** `betterade/ade-computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
   change it; a local build: `--image ade-computer:dev`).
 - **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command). Nothing in the environment can
   answer `rm`'s question: it is asked at `/dev/tty`, or `--yes` is given. Labels and paths are printed without control
