@@ -297,7 +297,7 @@ redis_tools_listed() { T=redis_tools_listed; local f0="$FAILS"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # PC15: a PDF viewer (Atril) and LibreOffice Writer, Calc and Impress with its GTK 3 look; not the whole suite, not Base,
-# no Java runtime
+# no Java runtime from apt (PC17's Java is Temurin's, in install.sh)
 pdf_office_listed() { T=pdf_office_listed; local f0="$FAILS" n bad
   for n in atril libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3; do
     sed -n '/^# \[tools\]$/,/^# \[desktop\]$/p' "$P" | grep -qx "$n" || fail "$n is not in the [tools] section of packages.txt"; done
@@ -306,6 +306,30 @@ pdf_office_listed() { T=pdf_office_listed; local f0="$FAILS" n bad
   [ -z "$bad" ] || fail "packages.txt lists a Java runtime: $(echo $bad)"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC17: Go, Rust, Java and Python for the people who work in the computer: the publishers' own builds at pinned versions
+# (Python is Ubuntu's, with pip and venv), a C compiler for Rust and cgo, and the README and the shell know them
+languages_listed() { T=languages_listed; local f0="$FAILS" n p bad tools
+  tools="$(awk '/^# \[/ {on = ($2 == "[tools]"); next} on && !/^#/ && NF {print $1}' "$P")"
+  for p in build-essential pkg-config libssl-dev python3 python3-pip python3-venv python3-dev; do
+    printf '%s\n' "$tools" | grep -qx "$p" || fail "packages.txt [tools] has no $p"; done
+  bad="$(grep -Ev '^(#.*)?$' "$P" | grep -E '^(golang|rustc|cargo|rustup)' || true)"; [ -z "$bad" ] || fail "apt's older Go or Rust is listed: $(echo $bad)"
+  for n in GO RUST JAVA; do grep -q "\$(sha $n)" "$I" || fail "install.sh does not fetch $n against its pinned sha256"; done
+  grep -q 'https://go\.dev/dl/go\${GO_VERSION}\.linux-' "$I" || fail "Go does not come from go.dev at its pin"
+  grep -q 'https://static\.rust-lang\.org/dist/rust-\${RUST_VERSION}-' "$I" || fail "Rust does not come from rust-lang.org at its pin"
+  grep -q 'https://github\.com/adoptium/temurin' "$I" || fail "Java does not come from Eclipse Temurin"
+  # a plain machine keeps its own programs: link_bins, as written, on a folder with one of each kind
+  local w fn; w="$(mktemp -d)"; fn="$(sed -n '/^link_bins() {/,/done; }$/p' "$I")"; mkdir -p "$w/src" "$w/bin"
+  touch "$w/src/new" "$w/src/file" "$w/src/theirs" "$w/src/ours" "$w/bin/file"
+  ln -s /opt/jdk-21/bin/theirs "$w/bin/theirs"; ln -s /opt/java-1.0_1/bin/ours "$w/bin/ours"
+  ( say() { :; }; eval "${fn//\/usr\/local\/bin/$w/bin}"; link_bins "$w/src" ) 2> /dev/null
+  [ "$(readlink "$w/bin/new")" = "$w/src/new" ] && [ "$(readlink "$w/bin/ours")" = "$w/src/ours" ] || fail "link_bins does not link a new program, or does not move our own link"
+  [ ! -L "$w/bin/file" ] && [ "$(readlink "$w/bin/theirs")" = /opt/jdk-21/bin/theirs ] || fail "link_bins replaces a program the machine had"
+  rm -rf "$w"
+  grep -qF 'if [ ! -e /opt/java ] && [ ! -L /opt/java ] || [[ "$(readlink /opt/java)" == java-* ]]; then ln -sfn' "$I" || fail "a machine's own /opt/java is not kept"
+  grep -q 'JAVA_HOME=/opt/java' "$D" || fail "the image does not set JAVA_HOME"
+  grep -q '^- \*\*Languages:\*\* .*Go.*Rust.*Java.*Python' README.md || fail "the README does not list the languages"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
-pdf_office_listed; many_engagements
+pdf_office_listed; many_engagements; languages_listed
 [ "$FAILS" = 0 ] && echo ok

@@ -32,8 +32,8 @@ IMAGE=0; [ "${ADE_COMPUTER_IMAGE:-}" = 1 ] && IMAGE=1
 # the architecture, from dpkg (so one Dockerfile serves both), and the name each publisher uses for it
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
-  amd64) DBEAVER_ARCH=x86_64; NODE_ARCH=x64; BUN_BUILD=bun-linux-x64-baseline; GITLEAKS_ARCH=x64; CLAUDE_ARCH=x64 ;;
-  arm64) DBEAVER_ARCH=aarch64; NODE_ARCH=arm64; BUN_BUILD=bun-linux-aarch64; GITLEAKS_ARCH=arm64; CLAUDE_ARCH=arm64 ;;
+  amd64) DBEAVER_ARCH=x86_64; RUST_ARCH=x86_64; JAVA_ARCH=x64; NODE_ARCH=x64; BUN_BUILD=bun-linux-x64-baseline; GITLEAKS_ARCH=x64; CLAUDE_ARCH=x64 ;;
+  arm64) DBEAVER_ARCH=aarch64; RUST_ARCH=aarch64; JAVA_ARCH=aarch64; NODE_ARCH=arm64; BUN_BUILD=bun-linux-aarch64; GITLEAKS_ARCH=arm64; CLAUDE_ARCH=arm64 ;;
   *) die "no pins for the architecture $ARCH (amd64 and arm64 only)" ;;
 esac
 STAMPS=/var/lib/ade-computer/installed
@@ -46,6 +46,10 @@ integrity() { python3 -c 'import base64, hashlib, sys; print("sha512-" + base64.
 # have <key> / done_ <key>: a pinned install already made at this version and architecture (key = name-version)
 have() { [ -f "$STAMPS/$1-$ARCH" ] && { say "$1 already installed"; return 0; }; return 1; }
 done_() { mkdir -p "$STAMPS" && : > "$STAMPS/$1-$ARCH"; }
+# link_bins <folder>: its programs on every user's PATH; one already in /usr/local/bin that is not our own link stays
+link_bins() { local f d; for f in "$1"/*; do d="/usr/local/bin/${f##*/}"
+  if { [ -e "$d" ] || [ -L "$d" ]; } && [[ ! "$(readlink "$d")" =~ ^/opt/(go|rust|java)-[0-9] ]]; then say "$d is already there; it is used, not replaced"
+  else ln -sfn "$f" "$d"; fi; done; }
 # apt_section <tools|desktop>: that section of packages.txt, one name per line
 apt_section() { awk -v s="[$1]" '/^# \[/ {on = ($2 == s); next} on && !/^#/ && NF {print $1}' "$here/packages.txt"; }
 # apt_install <section>: skipped (no network needed) when that exact list is stamped and every package is installed
@@ -98,6 +102,26 @@ install_tools() {
     fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_BUILD}.zip" "$t/bun.zip" "$(sha BUN)"
     unzip -q -o "$t/bun.zip" -d "$t" && install -m 755 "$t/$BUN_BUILD/bun" /usr/local/bin/bun && ln -sf bun /usr/local/bin/bunx
     done_ "bun-$BUN_VERSION"; fi
+  # the languages (PC17), each in its own folder in /opt with its programs linked into /usr/local/bin; Python is apt's
+  if ! have "go-$GO_VERSION"; then
+    fetch "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" "$t/go.tar.gz" "$(sha GO)"
+    rm -rf "/opt/go-$GO_VERSION"; install -d "/opt/go-$GO_VERSION"
+    tar -xzf "$t/go.tar.gz" -C "/opt/go-$GO_VERSION" --strip-components=1 --no-same-owner; rm -f "$t/go.tar.gz"
+    link_bins "/opt/go-$GO_VERSION/bin"; done_ "go-$GO_VERSION"; fi
+  # Rust: rustc, cargo, clippy and rustfmt, without its offline documentation; a project that needs rustup adds it to its home
+  if ! have "rust-$RUST_VERSION"; then
+    fetch "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-${RUST_ARCH}-unknown-linux-gnu.tar.xz" "$t/rust.tar.xz" "$(sha RUST)"
+    mkdir -p "$t/rust"; tar -xJf "$t/rust.tar.xz" -C "$t/rust" --strip-components=1 --no-same-owner; rm -f "$t/rust.tar.xz"; rm -rf "/opt/rust-$RUST_VERSION"
+    bash "$t/rust/install.sh" --prefix="/opt/rust-$RUST_VERSION" --disable-ldconfig \
+      --components="rustc,cargo,rust-std-${RUST_ARCH}-unknown-linux-gnu,clippy-preview,rustfmt-preview" > /dev/null
+    rm -rf "$t/rust"; link_bins "/opt/rust-$RUST_VERSION/bin"; done_ "rust-$RUST_VERSION"; fi
+  if ! have "java-$JAVA_VERSION"; then
+    fetch "https://github.com/adoptium/temurin${JAVA_VERSION%%.*}-binaries/releases/download/jdk-${JAVA_VERSION%_*}%2B${JAVA_VERSION#*_}/OpenJDK${JAVA_VERSION%%.*}U-jdk_${JAVA_ARCH}_linux_hotspot_${JAVA_VERSION}.tar.gz" "$t/java.tar.gz" "$(sha JAVA)"
+    rm -rf "/opt/java-$JAVA_VERSION"; install -d "/opt/java-$JAVA_VERSION"
+    tar -xzf "$t/java.tar.gz" -C "/opt/java-$JAVA_VERSION" --strip-components=1 --no-same-owner; rm -f "$t/java.tar.gz"
+    if [ ! -e /opt/java ] && [ ! -L /opt/java ] || [[ "$(readlink /opt/java)" == java-* ]]; then ln -sfn "java-$JAVA_VERSION" /opt/java
+    else say "/opt/java is already there; it is kept"; fi
+    link_bins "/opt/java-$JAVA_VERSION/bin"; done_ "java-$JAVA_VERSION"; fi
   if ! have "gitleaks-$GITLEAKS_VERSION"; then
     fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" "$t/gitleaks.tar.gz" "$(sha GITLEAKS)"
     tar -xzf "$t/gitleaks.tar.gz" -C "$t" gitleaks && install -m 755 "$t/gitleaks" /usr/local/bin/gitleaks
@@ -163,7 +187,9 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
     install -m 755 "$here/code.sh" /usr/local/bin/code
     printf '%s\n' '# ade-computer (image/install.sh): pinned tools stay at their pins; Playwright finds its Chromium' \
-      'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' > /etc/profile.d/ade-computer.sh
+      'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' \
+      '# Java, and what `go install` and `cargo install` put in the home (after everything else on PATH)' \
+      'export JAVA_HOME=/opt/java PATH="$PATH:$HOME/go/bin:$HOME/.cargo/bin"' > /etc/profile.d/ade-computer.sh
     # the Gemini CLI's system settings (they override every user's and project's): it stays at its pin (no update and
     # no update check) and sends no usage statistics. The keys, for that version:
     # https://github.com/google-gemini/gemini-cli/blob/v0.73.0/docs/reference/configuration.md

@@ -72,7 +72,16 @@ TOOL_CHECKS='echo "user $(id -un) $(id -u)"
   echo "claude $(claude --version 2>&1 | head -1)"; echo "node $(node --version)"; echo "bun $(bun --version)"
   echo "gitleaks $(gitleaks version)"; git --version; tmux -V; gh --version | head -1
   chromium --headless --disable-gpu --dump-dom "data:text/html,<p>ade-headless-ok</p>" 2> /dev/null | grep -o ade-headless-ok
-  echo "marker $(cat /etc/ade-computer 2> /dev/null)"; grep -o "^ADE_VERSION=\"[^\"]*\"" "$(command -v ade)"'
+  echo "marker $(cat /etc/ade-computer 2> /dev/null)"; grep -o "^ADE_VERSION=\"[^\"]*\"" "$(command -v ade)"
+  # PC17: each language compiles and runs a small program as ade, with no network
+  echo "go-version $(go version 2>&1)"; echo "rust-version $(rustc --version 2>&1)"; echo "java-version $(java --version 2>&1 | head -1)"
+  for t in gofmt cargo rustfmt cargo-clippy javac jar pip3 cc; do command -v "$t" > /dev/null || echo "missing $t"; done
+  w="$(mktemp -d)" && cd "$w" || exit 1
+  printf "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"go runs\") }\n" > a.go && go run a.go 2>&1
+  cargo new -q --vcs none hi 2>&1 && (cd hi && cargo run -q 2>&1 | sed "s/^Hello, world!/rust runs/")
+  printf "class A { public static void main(String[] a) { System.out.println(\"java runs\"); } }" > A.java && javac A.java 2>&1 && java -cp . A 2>&1
+  python3 -m venv v 2>&1 && v/bin/pip --version > /dev/null 2>&1 && v/bin/python -c "print(\"python runs\")"
+  cd / && rm -rf "$w"'
 # tools_ok <output of TOOL_CHECKS> <uid or "any">
 tools_ok() { local out="$1" t
   if [ "$2" = any ]; then printf '%s\n' "$out" | grep -q '^user ade ' || fail "the shell does not run as ade"
@@ -85,14 +94,21 @@ tools_ok() { local out="$1" t
   printf '%s\n' "$out" | grep -q "^gitleaks $(pin GITLEAKS_VERSION)" || fail "gitleaks is not $(pin GITLEAKS_VERSION)"
   printf '%s\n' "$out" | grep -q '^ade-headless-ok$' || fail "Chromium does not start headless"
   printf '%s\n' "$out" | grep -qx "marker $(tr -d ' \n' < VERSION)" || fail "/etc/ade-computer does not say $(tr -d ' \n' < VERSION): $(printf '%s\n' "$out" | grep '^marker')"
-  printf '%s\n' "$out" | grep -qx "ADE_VERSION=\"$(pin ADE_CLI_VERSION)\"" || fail "ade is not the release $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep ADE_VERSION)"; }
+  printf '%s\n' "$out" | grep -qx "ADE_VERSION=\"$(pin ADE_CLI_VERSION)\"" || fail "ade is not the release $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep ADE_VERSION)"
+  printf '%s\n' "$out" | grep -qF "go-version go version go$(pin GO_VERSION) " || fail "go is not $(pin GO_VERSION): $(printf '%s\n' "$out" | grep '^go-version')"
+  printf '%s\n' "$out" | grep -qF "rust-version rustc $(pin RUST_VERSION) " || fail "rustc is not $(pin RUST_VERSION): $(printf '%s\n' "$out" | grep '^rust-version')"
+  t="$(pin JAVA_VERSION)"; printf '%s\n' "$out" | grep -qF "java-version openjdk ${t%_*} " || fail "java is not ${t%_*}: $(printf '%s\n' "$out" | grep '^java-version')"
+  for t in go rust java python; do printf '%s\n' "$out" | grep -qx "$t runs" || fail "a small $t program does not build and run: $(printf '%s\n' "$out" | tail -8)"; done; }
 
 image_tools() { T=image_tools; local out f0="$FAILS"
   CTRS="$CTRS ade-computer-test-tools-$S"
   out="$(docker run --rm --name "ade-computer-test-tools-$S" --entrypoint /bin/bash "$IMG" -lc "$TOOL_CHECKS
-    echo \"env \${ADE_NO_CLAUDE_UPDATE:-} \${DISABLE_AUTOUPDATER:-}\"; test -e /tmp/node-compile-cache && echo leftover-cache
+    echo \"env \${ADE_NO_CLAUDE_UPDATE:-} \${DISABLE_AUTOUPDATER:-}\"; echo \"java-home \$(\"\$JAVA_HOME/bin/java\" --version 2>&1 | head -1)\"
+    case \":\$PATH:\" in *:/home/ade/go/bin:*) echo go-bin-on-path ;; esac; test -e /tmp/node-compile-cache && echo leftover-cache
     test -f /etc/ade-computer-image && echo container-marker" 2>&1)"
   tools_ok "$out" 1000
+  printf '%s\n' "$out" | grep -q '^java-home openjdk ' || fail "JAVA_HOME has no java"
+  printf '%s\n' "$out" | grep -qx 'go-bin-on-path' || fail "what go install makes (~/go/bin) is not on PATH"
   # ade's daily `claude update` and Claude Code's own updater are both off, so the pin holds; nothing of the build stays
   printf '%s\n' "$out" | grep -qx 'env 1 1' || fail "ADE_NO_CLAUDE_UPDATE and DISABLE_AUTOUPDATER are not both 1 in ade's shell"
   docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMG" | grep -qx 'ADE_NO_CLAUDE_UPDATE=1' || fail "the image's environment lacks ADE_NO_CLAUDE_UPDATE=1"
@@ -128,7 +144,7 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
     runuser -u ade -- bash -lc "$(declare -f chromium); $1"' _ "$TOOL_CHECKS" 2>&1)"
   printf '%s\n' "$out" | grep -q 'run failed' && { fail "$(printf '%s\n' "$out" | tail -12)"; return; }
   tools_ok "$out" any
-  printf '%s\n' "$out" | grep -Eq '^again: 1[0-3]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -Eq '^again: 1[3-6]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
   printf '%s\n' "$out" | grep -q '^ubuntu kept$' || fail "install.sh removed the machine's user ubuntu"
   printf '%s\n' "$out" | grep -q '^desktop ' && fail "--tools installed the desktop: $(printf '%s\n' "$out" | grep '^desktop ' | tr '\n' ' ')"
   printf '%s\n' "$out" | grep -Eq '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' &&
@@ -294,7 +310,6 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
     redis-cli --version | sed "s/^/redis-cli /"; command -v redis-server > /dev/null && echo "redis-server there"
     dpkg-query -W -f "ade-terminal \${Version}\n" better-terminal 2>/dev/null; command -v better-terminal > /dev/null && echo "ade-terminal there"
     atril --version 2>&1 | head -1 | sed "s/^/atril /"; soffice --version 2>&1 | head -1 | sed "s/^/soffice /"
-    command -v java > /dev/null && echo "java there"
     w="$(mktemp -d)"; printf "ade office converts this note\n" > "$w/note.txt"; echo "office-user $(id -un)"
     timeout 120 soffice --headless --convert-to pdf --outdir "$w" "$w/note.txt" > "$w/convert.log" 2>&1 || echo "convert failed: $(tail -2 "$w/convert.log")"
     pdftotext "$w/note.pdf" - 2>&1 | tr -s " \n\f" " " | sed "s/ *$//; s/^/pdf-text /"; echo
@@ -334,11 +349,10 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
   printf '%s\n' "$out" | grep -q "^ade-terminal $(pin ADE_TERMINAL_VERSION)" && printf '%s\n' "$out" | grep -q '^ade-terminal there' ||
     fail "the ADE terminal $(pin ADE_TERMINAL_VERSION) is not there"
   printf '%s\n' "$out" | grep -q '^ADE terminal: installed (better-terminal ' || fail "ade-computer-apps does not list the ADE terminal: $(printf '%s\n' "$out" | grep '^ADE terminal')"
-  # PC15: a PDF viewer (Atril) and LibreOffice (Writer, Calc, Impress), no Java; a document converts as ade; each has
+  # PC15: a PDF viewer (Atril) and LibreOffice (Writer, Calc, Impress); a document converts as ade; each has
   # its own valid menu entry in place of the package's, and opens its documents
   printf '%s\n' "$out" | grep -Eq '^atril .*[0-9]+\.[0-9]+' || fail "atril --version prints no version: $(printf '%s\n' "$out" | grep '^atril' | cut -c1-200)"
   printf '%s\n' "$out" | grep -Eq '^soffice LibreOffice [0-9]+\.[0-9]+' || fail "soffice --version is not LibreOffice <version>: $(printf '%s\n' "$out" | grep '^soffice' | cut -c1-200)"
-  printf '%s\n' "$out" | grep -q '^java there' && fail "java is on PATH"
   printf '%s\n' "$out" | grep -q '^PDF viewer: installed (atril ' || fail "ade-computer-apps does not list the PDF viewer: $(printf '%s\n' "$out" | grep '^PDF viewer')"
   printf '%s\n' "$out" | grep -q '^LibreOffice: installed (libreoffice-writer ' || fail "ade-computer-apps does not list LibreOffice: $(printf '%s\n' "$out" | grep '^LibreOffice')"
   printf '%s\n' "$out" | grep -qx 'office-user ade' || fail "the document is not converted as ade"

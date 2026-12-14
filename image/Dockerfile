@@ -9,7 +9,7 @@ RUN bash /usr/local/lib/ade-computer/install.sh --desktop
 COPY versions.env chromium.sh code.sh brave.sh apps.sh /usr/local/lib/ade-computer/
 RUN ADE_COMPUTER_IMAGE=1 bash /usr/local/lib/ade-computer/install.sh --tools
 ENV LANG=C.UTF-8 DISPLAY=:1 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 \
-    ADE_NO_CLAUDE_UPDATE=1
+    ADE_NO_CLAUDE_UPDATE=1 JAVA_HOME=/opt/java
 LABEL org.opencontainers.image.source="https://github.com/better-ade/ade-computer" \
       org.opencontainers.image.description="An isolated computer for ADE: Ubuntu 24.04, an XFCE desktop through noVNC, ADE installed" \
       org.opencontainers.image.licenses="MIT"
