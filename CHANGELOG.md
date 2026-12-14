@@ -6,6 +6,11 @@
   script keeps `bin/schedule run` for it, with no terminal open, and starts it again after a restart. A new computer gets
   this machine's time zone. Needs ade-brain with `bin/schedule run`.
   `docker stop`, and `rm --keep-home`, give the hub's jobs 20 seconds to end. Old zone names (Asia/Calcutta) work.
+- The ADE terminal 0.39.1 (PC16): a Recent tab lists the changed files by date, the image view zooms,
+  and a splash screen plays on opening.
+- Current tools (PC16): ade-cli 0.2.23, Node 24.24.0, Bun 1.4.5, Playwright MCP 0.0.87, the Gemini CLI 0.73.0, VS Code
+  1.150.0, DBeaver 26.3.0, Brave 1.101.63, and the current Ubuntu 24.04 base.
+- The README says it plainly: one computer holds one engagement or several, and runs many tasks at once (PC16).
 
 ## 0.1.7
 

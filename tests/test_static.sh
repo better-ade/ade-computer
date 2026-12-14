@@ -147,6 +147,13 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" bad f
   grep -E 'userdel' "$I" | grep -qv '\[ "\$IMAGE" = 1 \]' && fail "install.sh can remove a user outside the image build"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC16: one computer holds one engagement or several. The README says so, and what they share, and not "one per" anything.
+many_engagements() { T=many_engagements; local f0="$FAILS" t; t="$(tr '\n' ' ' < README.md | tr -s ' ')"
+  printf '%s' "$t" | grep -q 'One computer holds one engagement or several' || fail "the README does not say one computer holds several engagements"
+  printf '%s' "$t" | grep -q 'share its user, files, sign-ins and network' || fail "the README does not say what engagements in one computer share"
+  ! printf '%s' "$t" | grep -qi 'per project or per task' || fail "the README says a computer is per project or per task"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 # PC6: today's ADE and the Gemini CLI. ade-cli, Claude Code and the ADE terminal are no older than PC6's pins (ade-cli
 # 0.2.22 has the provider setup and `ade keys`); every tool's version has its sha256 or, from npm, its integrity; the
 # Gemini CLI comes as the registry's tarball at the pin, checked against the pinned integrity (how it is then installed:
@@ -160,11 +167,11 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
     printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { fail "$n is not a release version: '$v'"; continue; }
     ! older "$v" "$floor" || fail "$n is $v, older than $floor"
   done <<'EOF'
-ADE_CLI_VERSION 0.2.22
+ADE_CLI_VERSION 0.2.23
 CLAUDE_VERSION 2.1.332
-ADE_TERMINAL_VERSION 0.38.0
+ADE_TERMINAL_VERSION 0.39.1
 ADE_COMPUTER_VERSION 0.1.7
-BRAVE_VERSION 1.100.62
+BRAVE_VERSION 1.101.63
 EOF
   # every tool's version has its hash (this repo's own version has none; the Playwright MCP is checked by npm against
   # the registry only, as PC1 made it)
@@ -300,5 +307,5 @@ pdf_office_listed() { T=pdf_office_listed; local f0="$FAILS" n bad
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
-pdf_office_listed
+pdf_office_listed; many_engagements
 [ "$FAILS" = 0 ] && echo ok
