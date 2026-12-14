@@ -87,6 +87,14 @@ schedules_keep_a_left_runner() { T=schedules_keep_a_left_runner; local f0="$FAIL
   kill -TERM "$(cat "$HOME/.agent-hub/acme/schedule/lock/pid")"; soon started acme 3 || fail "a kept runner that ends is not started again"
   down; [ "$FAILS" = "$f0" ] && pass; }
 
+# a lock that names another program's pid (the runner's, given out again after a reboot) is not a runner that was left
+schedules_reused_pid() { T=schedules_reused_pid; local f0="$FAILS" other
+  fresh reused; hub acme; record acme; sleep 300 & other=$!
+  mkdir -p "$HOME/.agent-hub/acme/schedule/lock"; echo "$other" > "$HOME/.agent-hub/acme/schedule/lock/pid"
+  up; soon started acme || fail "the program with the reused pid was taken for the runner: $(cat "$TMP/out")"
+  down; kill -0 "$other" 2> /dev/null || fail "the other program was stopped"
+  kill "$other" 2> /dev/null; wait "$other" 2> /dev/null; [ "$FAILS" = "$f0" ] && pass; }
+
 # TERM reaches each runner, and this script ends only after they have
 schedules_stop() { T=schedules_stop; local f0="$FAILS"
   fresh stop; hub acme; hub beta; record acme; record beta; up; soon started acme && soon started beta || fail "not started"
@@ -115,5 +123,5 @@ schedules_wired() { T=schedules_wired; local f0="$FAILS" b=image/start.sh
   [ "$(grep -n '^unset ADE_COMPUTER_PASSWORD$' "$b" | cut -d: -f1)" -lt "$(grep -n 'bin/ade-computer-schedules' "$b" | grep -v ':#' | head -1 | cut -d: -f1)" ] || fail "started before the password is unset"
   [ "$FAILS" = "$f0" ] && pass; }
 
-schedules_one_each; schedules_later_install; schedules_again_after_wait; schedules_wait_grows; schedules_keep_a_left_runner; schedules_stop; schedules_never_root; schedules_wired
+schedules_one_each; schedules_later_install; schedules_again_after_wait; schedules_wait_grows; schedules_keep_a_left_runner; schedules_reused_pid; schedules_stop; schedules_never_root; schedules_wired
 [ "$FAILS" = 0 ] && echo ok

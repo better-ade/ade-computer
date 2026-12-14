@@ -552,6 +552,7 @@ image_schedules() { T=image_schedules; local f0="$FAILS" d="ade-computer-test-sc
   docker exec -i "$d" bash -s <<'IN' || fail "the fake hub was not made"
 mkdir -p ~/Project/hub/bin ~/.agent-hub/hub/schedule && cat > ~/Project/hub/bin/schedule <<'HUB'
 #!/bin/bash
+mkdir -p ~/.agent-hub/hub/schedule/lock; echo $$ > ~/.agent-hub/hub/schedule/lock/pid   # as the hub's runner does
 echo "start $* $(id -un) $(date +%Z)" >> ~/calls
 trap 'sleep 3; echo ended >> ~/calls; exit 0' TERM
 while :; do sleep 0.2; done
