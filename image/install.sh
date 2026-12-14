@@ -46,9 +46,9 @@ integrity() { python3 -c 'import base64, hashlib, sys; print("sha512-" + base64.
 # have <key> / done_ <key>: a pinned install already made at this version and architecture (key = name-version)
 have() { [ -f "$STAMPS/$1-$ARCH" ] && { say "$1 already installed"; return 0; }; return 1; }
 done_() { mkdir -p "$STAMPS" && : > "$STAMPS/$1-$ARCH"; }
-# link_bins <folder>: its programs on every user's PATH; one already in /usr/local/bin that is not ours (a link into /opt) stays
+# link_bins <folder>: its programs on every user's PATH; one already in /usr/local/bin that is not our own link stays
 link_bins() { local f d; for f in "$1"/*; do d="/usr/local/bin/${f##*/}"
-  if { [ -e "$d" ] || [ -L "$d" ]; } && [[ "$(readlink "$d")" != /opt/* ]]; then say "$d is already there; it is used, not replaced"
+  if { [ -e "$d" ] || [ -L "$d" ]; } && [[ ! "$(readlink "$d")" =~ ^/opt/(go|rust|java)-[0-9] ]]; then say "$d is already there; it is used, not replaced"
   else ln -sfn "$f" "$d"; fi; done; }
 # apt_section <tools|desktop>: that section of packages.txt, one name per line
 apt_section() { awk -v s="[$1]" '/^# \[/ {on = ($2 == s); next} on && !/^#/ && NF {print $1}' "$here/packages.txt"; }
@@ -119,7 +119,9 @@ install_tools() {
     fetch "https://github.com/adoptium/temurin${JAVA_VERSION%%.*}-binaries/releases/download/jdk-${JAVA_VERSION%_*}%2B${JAVA_VERSION#*_}/OpenJDK${JAVA_VERSION%%.*}U-jdk_${JAVA_ARCH}_linux_hotspot_${JAVA_VERSION}.tar.gz" "$t/java.tar.gz" "$(sha JAVA)"
     rm -rf "/opt/java-$JAVA_VERSION"; install -d "/opt/java-$JAVA_VERSION"
     tar -xzf "$t/java.tar.gz" -C "/opt/java-$JAVA_VERSION" --strip-components=1 --no-same-owner; rm -f "$t/java.tar.gz"
-    ln -sfn "java-$JAVA_VERSION" /opt/java; link_bins "/opt/java-$JAVA_VERSION/bin"; done_ "java-$JAVA_VERSION"; fi
+    if [ ! -e /opt/java ] && [ ! -L /opt/java ] || [[ "$(readlink /opt/java)" == java-* ]]; then ln -sfn "java-$JAVA_VERSION" /opt/java
+    else say "/opt/java is already there; it is kept"; fi
+    link_bins "/opt/java-$JAVA_VERSION/bin"; done_ "java-$JAVA_VERSION"; fi
   if ! have "gitleaks-$GITLEAKS_VERSION"; then
     fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" "$t/gitleaks.tar.gz" "$(sha GITLEAKS)"
     tar -xzf "$t/gitleaks.tar.gz" -C "$t" gitleaks && install -m 755 "$t/gitleaks" /usr/local/bin/gitleaks

@@ -317,6 +317,15 @@ languages_listed() { T=languages_listed; local f0="$FAILS" n p bad tools
   grep -q 'https://go\.dev/dl/go\${GO_VERSION}\.linux-' "$I" || fail "Go does not come from go.dev at its pin"
   grep -q 'https://static\.rust-lang\.org/dist/rust-\${RUST_VERSION}-' "$I" || fail "Rust does not come from rust-lang.org at its pin"
   grep -q 'https://github\.com/adoptium/temurin' "$I" || fail "Java does not come from Eclipse Temurin"
+  # a plain machine keeps its own programs: link_bins, as written, on a folder with one of each kind
+  local w fn; w="$(mktemp -d)"; fn="$(sed -n '/^link_bins() {/,/done; }$/p' "$I")"; mkdir -p "$w/src" "$w/bin"
+  touch "$w/src/new" "$w/src/file" "$w/src/theirs" "$w/src/ours" "$w/bin/file"
+  ln -s /opt/jdk-21/bin/theirs "$w/bin/theirs"; ln -s /opt/java-1.0_1/bin/ours "$w/bin/ours"
+  ( say() { :; }; eval "${fn//\/usr\/local\/bin/$w/bin}"; link_bins "$w/src" ) 2> /dev/null
+  [ "$(readlink "$w/bin/new")" = "$w/src/new" ] && [ "$(readlink "$w/bin/ours")" = "$w/src/ours" ] || fail "link_bins does not link a new program, or does not move our own link"
+  [ ! -L "$w/bin/file" ] && [ "$(readlink "$w/bin/theirs")" = /opt/jdk-21/bin/theirs ] || fail "link_bins replaces a program the machine had"
+  rm -rf "$w"
+  grep -qF 'if [ ! -e /opt/java ] && [ ! -L /opt/java ] || [[ "$(readlink /opt/java)" == java-* ]]; then ln -sfn' "$I" || fail "a machine's own /opt/java is not kept"
   grep -q 'JAVA_HOME=/opt/java' "$D" || fail "the image does not set JAVA_HOME"
   grep -q '^- \*\*Languages:\*\* .*Go.*Rust.*Java.*Python' README.md || fail "the README does not list the languages"
   [ "$FAILS" = "$f0" ] && pass; }
