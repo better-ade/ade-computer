@@ -6,7 +6,9 @@
 # - a header of Node's own tarball (checked against its pinned sha256), where a constant's name looks like a key;
 # - in the Gemini CLI's bundle (the npm tarball, checked against its pinned integrity), two exact shapes the
 #   generic-api-key rule matches: code that reads a field named privateKey, and Google's installed-app OAuth client
-#   (an installed app cannot keep a client secret; Google publishes it in the CLI). Anything else in the bundle counts.
+#   (an installed app cannot keep a client secret; Google publishes it in the CLI). Anything else in the bundle counts;
+# - in Go's and Java's own downloads (checked against their pinned sha256): the sample keys of Go's crypto and trace
+#   sources and tests, and a setting's name in java.security. Only the rules named there: any other kind of key counts.
 # The default rules skip every node_modules folder: no_keys_in_image scans a copy of the Gemini CLI outside one.
 [extend]
 useDefault = true
@@ -33,3 +35,13 @@ condition = "AND"
 paths = ['''(?:^|/)gemini-cli/bundle/chunk-[A-Z0-9]+\.js$''']
 regexTarget = "match"
 regexes = ['''^OAUTH_CLIENT_SECRET = "GOCSPX-[A-Za-z0-9_-]{28}"$''']
+
+[[allowlists]]
+description = "Go's own download: sample keys in its sources, tests and release notes"
+targetRules = ["generic-api-key", "private-key", "square-access-token"]
+paths = ['''^/?opt/go-[0-9.]+/(?:src/(?:crypto|debug/buildinfo/testdata|internal/trace)/|doc/godebug\.md$)''']
+
+[[allowlists]]
+description = "Java's own download: a setting's name in java.security"
+targetRules = ["generic-api-key"]
+paths = ['''^/?opt/java-[^/]+/conf/security/java\.security$''']
