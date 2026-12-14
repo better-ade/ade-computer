@@ -19,6 +19,14 @@ gh
 bat
 poppler-utils
 chafa
+# the languages (PC17): Python's pip, venv and headers, and a C compiler with the headers Rust crates and cgo often need
+# (Go, Rust and Java are in versions.env)
+python3-pip
+python3-venv
+python3-dev
+build-essential
+pkg-config
+libssl-dev
 # Playwright's Chromium: its Ubuntu 24.04 libraries (playwright-core's list), so it needs no --with-deps
 libasound2t64
 libatk-bridge2.0-0t64

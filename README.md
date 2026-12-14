@@ -14,7 +14,7 @@ the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; 
 
 | Part | What it is |
 |---|---|
-| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, the Gemini CLI, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
+| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, the Gemini CLI, tmux, git, Go, Rust, Java, Python, Node, Bun, a browser for agents, and desktop apps |
 | **Launcher** | `bin/ade-computer up <name>` starts a computer, for one engagement or several; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
 
 A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
@@ -59,6 +59,10 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   the pinned integrity, then unpacked as it is: npm does not install it, since its optional native packages would come
   unpinned from the registry. Its system settings (`/etc/gemini-cli/settings.json`) turn off its self-update, its
   update check and its usage statistics. No sign-in or key is in the image: sign in inside the computer.
+- **Languages:** Go 1.27, Rust 1.100 (with clippy and rustfmt), Java 25 and Python 3.12 (with `pip` and `venv`), beside
+  Node and Bun, ready in every terminal, with a C compiler. Java is Eclipse Temurin's JDK, the long-term release, with
+  `JAVA_HOME` set. Ubuntu keeps `pip` out of its own Python, so make a `python3 -m venv` per project. `rustup`, Maven
+  and Gradle are not included; a project can add them to its home.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
 - **Browser:** Brave, the desktop's browser: in the menu and on the Desktop, as `brave`, and it opens links (`x-www-browser`
   and the `http`, `https` and `text/html` defaults). Its release zip, pinned with its sha256; image only. Its policies
