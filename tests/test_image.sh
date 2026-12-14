@@ -622,7 +622,7 @@ image_open_only() { T=image_open_only; local f0="$FAILS" out
       case "$l" in *"/opt/go-"*) v="$GO_VERSION" ;; *"/opt/rust-"*) v="$RUST_VERSION" ;; *) v="" ;; esac
       for p in $l; do case "$p" in
         /usr/share/doc/*) ;;
-        /opt/*|/usr/*) p="${p//<version>/$v}"; p="${p%[;,.]}"; [ -e "$p" ] && echo "notice $p" || echo "lost $p" ;; esac; done
+        /opt/*|/usr/*) p="${p//<version>/$v}"; while :; do case "$p" in *[\;,.\)]) p="${p%?}" ;; *) break ;; esac; done; [ -e "$p" ] && echo "notice $p" || echo "lost $p" ;; esac; done
     done < "$f"' 2>&1)"
   printf '%s\n' "$out" | grep -q '^closed ' && fail "not ours to publish: $(printf '%s\n' "$out" | grep '^closed ' | head -5 | tr '\n' ';')"
   printf '%s\n' "$out" | grep -qx 'has notices' || fail "the image has no third-party.txt: $(printf '%s\n' "$out" | tail -3)"
