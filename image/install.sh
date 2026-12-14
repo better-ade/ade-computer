@@ -281,6 +281,7 @@ install_desktop() {
   install -d -m 1777 /tmp/.X11-unix
   install -m 755 "$here/start.sh" /usr/local/bin/ade-computer-start
   install -m 755 "$here/health.sh" /usr/local/bin/ade-computer-health
+  install -m 755 "$here/schedules.sh" /usr/local/bin/ade-computer-schedules
   install -m 755 "$here/terminal.sh" /usr/local/bin/ade-computer-terminal
   install -m 755 "$here/start-here.sh" /usr/local/bin/ade-computer-start-here
   install -d /usr/local/share/ade-computer && install -m 644 "$here/novnc-proxy.py" /usr/local/share/ade-computer/novnc-proxy.py
