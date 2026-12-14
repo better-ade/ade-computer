@@ -15,7 +15,7 @@ the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; 
 | Part | What it is |
 |---|---|
 | **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, the Gemini CLI, tmux, git, node, bun, python3, a browser for agents, and desktop apps |
-| **Launcher** | `bin/ade-computer up <name>` starts a computer, per project or per task; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
+| **Launcher** | `bin/ade-computer up <name>` starts a computer, for one engagement or several; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
 
 A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
 when you name one. It can reach the internet and, on Docker Desktop, services on this machine that listen on localhost:
@@ -49,7 +49,7 @@ pinned to a version), everything else is in `image/versions.env`, downloaded ove
 against a sha256 before use (the Gemini CLI, from npm, against the registry's sha512 integrity). One download has no
 published hash: the Chromium build that Playwright fetches for the pinned Playwright MCP.
 
-- **ADE:** `ade` from ade-cli's release v0.2.22, checked against the pinned sha256 and against the one that release's
+- **ADE:** `ade` from ade-cli's release v0.2.23, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
 - **Claude Code** at a pinned version, with its own updater off and ade's daily `claude update` off
@@ -175,9 +175,13 @@ made with (`rm` and `up` again to change them). `stop`, `rm` and `shell` act onl
 
 Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing or not running; 4 no such computer.
 
-### Per project or per task
+### One computer, many engagements
 
-A computer per project is the default: long-lived, named by you, its home kept until `rm`. A computer per task:
+One computer holds one engagement or several, each with its own hub and projects (`ade hub new`, `ade hub use`), and
+runs many tasks at once (`ade dispatch`). It is long-lived, named by you, its home kept until `rm`. Engagements in one
+computer share its user, files, sign-ins and network: start another computer for a customer you must keep apart.
+
+You can also start one for a single task:
 
 ```
 bin/ade-computer up fix-login --task PROJ-123 --project ~/Project/shop --image ade-computer:dev   # labelled with its ticket

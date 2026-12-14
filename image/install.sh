@@ -166,7 +166,7 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
       'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' > /etc/profile.d/ade-computer.sh
     # the Gemini CLI's system settings (they override every user's and project's): it stays at its pin (no update and
     # no update check) and sends no usage statistics. The keys, for that version:
-    # https://github.com/google-gemini/gemini-cli/blob/v0.72.1/docs/reference/configuration.md
+    # https://github.com/google-gemini/gemini-cli/blob/v0.73.0/docs/reference/configuration.md
     install -d -m 755 /etc/gemini-cli
     printf '%s\n' '{' '  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },' \
       '  "privacy": { "usageStatisticsEnabled": false }' '}' > /etc/gemini-cli/settings.json
