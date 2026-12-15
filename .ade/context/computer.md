@@ -4,10 +4,12 @@ What other code relies on (the launcher in this repo, and later `ade computer` i
 breaking change and needs a new major version.
 
 ## The image (PC1)
-- **Name:** `docker.io/betterade/ade-computer:<version>` (and `:latest`), public, with a private copy at
+- **Name:** `ghcr.io/better-ade/computer:<version>` (and `:latest`), public, with a private copy at
   `ghcr.io/better-ade/ade-computer`; both published only by the release workflow for the version in `VERSION`,
   which publishes the images it tested (`.github/publish.sh`): a published version is never replaced, `:latest` is the
-  highest released one, and `ghcr.io/better-ade/ade-computer:<commit>-<arch>` are the tested images themselves. A local build: `docker build -t ade-computer image`.
+  highest released one, and `ghcr.io/better-ade/ade-computer:<commit>-<arch>` are the tested images themselves.
+  Publishing fails until the public version can be pulled without sign-in; only the owner changes a package's
+  visibility. A local build: `docker build -t ade-computer image`.
 - **Platforms:** `linux/amd64`, `linux/arm64`, from one Dockerfile.
 - **User:** `ade`, uid 1000, gid 1000, sudo without a password. The image's `USER` is `ade`; nothing runs as root,
   except the first start's download of Claude Code (`sudo install.sh --claude`).
@@ -98,7 +100,7 @@ breaking change and needs a new major version.
   the account's recorded home), the store, `~/.config`, `~/.ssh`, `~/.docker`, `~/.gnupg`, `~/.aws`, `~/.claude*`, the
   Docker socket's folder, `/`, `/etc`, `/run`, `/var/run`, `/var`, `/private/var`, `/private/etc`, `/Library`, `/System`,
   `/usr`, `/bin` or `/sbin`, or its path has a control character. A failed `docker run` leaves no container or network.
-- **Default image:** `betterade/ade-computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
+- **Default image:** `ghcr.io/better-ade/computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
   change it; a local build: `--image ade-computer:dev`).
 - **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command). Nothing in the environment can
   answer `rm`'s question: it is asked at `/dev/tty`, or `--yes` is given. Labels and paths are printed without control

@@ -7,8 +7,7 @@ concurrency: { group: release, cancel-in-progress: false }
 # ready, then image (both architectures), then release (the tag), then publish. Nothing is tagged before both images
 # passed the image tests and the secret scan, and what is published is those very images.
 jobs:
-  # only on main, only for a version that has no tag yet or whose tag is this very commit (a rerun), and only when the
-  # owner's Docker Hub secrets are there: without them the release would name an image nobody can pull
+  # only on main, and only for a version that has no tag yet or whose tag is this very commit (a rerun)
   ready:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -22,10 +21,6 @@ jobs:
           at="$(git rev-list -n 1 "v$V" 2> /dev/null || true)"
           if [ -z "$at" ] || [ "$at" = "$GITHUB_SHA" ]; then echo "version=$V" >> "$GITHUB_OUTPUT"
           else echo "::notice::v$V is already released, from another commit; nothing to do"; fi
-      - if: steps.v.outputs.version != ''
-        env: { HAVE: "${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}" }
-        run: |
-          [ "$HAVE" = true ] || { echo "::error::the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are missing: nothing is released"; exit 1; }
   # the image of each architecture, built and tested on a machine of that architecture, then kept on the private registry
   # under this commit. The image outgrew a stock runner's disk, so the disk is freed first.
   image:
@@ -58,7 +53,8 @@ jobs:
     with:
       command: "bash tests/run.sh"
       runs-on: ubuntu-24.04
-  # the tested images, under the version's name: .github/publish.sh. Only this job is given the Docker Hub token.
+  # the tested images, under the version's name: .github/publish.sh, to the private package and the public
+  # ghcr.io/better-ade/computer. It signs in with GitHub's own token; the owner makes the package public by hand, once.
   publish:
     needs: [ready, release]
     runs-on: ubuntu-24.04
@@ -70,10 +66,7 @@ jobs:
       - env:
           GH_TOKEN: "${{ github.token }}"
           V: "${{ needs.ready.outputs.version }}"
-          DOCKERHUB_USERNAME: "${{ secrets.DOCKERHUB_USERNAME }}"
-          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"
         run: |
           [ "$(git rev-list -n 1 "v$V" 2> /dev/null)" = "$GITHUB_SHA" ] || { echo "::error::v$V is not this commit; no image is published"; exit 1; }
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
           bash .github/publish.sh

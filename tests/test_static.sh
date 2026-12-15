@@ -110,7 +110,7 @@ static_ci() { T=static_ci; local c=.github/workflows/ci.yml r=.github/workflows/
   grep -q "if: github.ref == 'refs/heads/main'" "$r" || fail "the release is not held to main"
   grep -q 'git rev-list -n 1 "v$V"' "$r" && grep -q '"$GITHUB_SHA"' "$r" || fail "publishing does not check that the released tag is this commit"
   grep -q 'packages: write' "$r" || fail "the publish job has no packages: write"
-  # the ghcr.io copy stays private: nothing changes its visibility (Docker Hub's is the public one: static_release)
+  # visibility is the owner's, set by hand once: the release never changes it (publish.sh only checks the public one)
   grep -Eqi 'visibility|/packages/.*public' "$r" && fail "the release changes the package's visibility"
   [ "$(grep -c 'packages: write' "$r")" = 2 ] && [ "$(grep -c 'contents: write' "$r")" = 1 ] && grep -qx 'permissions: { contents: read }' "$r" ||
     fail "packages: write is not for image and publish alone, or contents: write not for release alone"
@@ -286,9 +286,9 @@ static_open_only() { T=static_open_only; local f0="$FAILS" bad f
   grep -q 'sudo -n bash /usr/local/lib/ade-computer/install\.sh --claude' image/start.sh || fail "a started computer does not download Claude Code"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# PC18: the release pushes to Docker Hub (public) and ghcr.io (private), after the image tests and the secret scan, and
-# what it pushes is the tested images (tests/test_publish.sh runs publish.sh). Without the Docker Hub secrets it stops before
-# anything is tagged. The token is a GitHub secret that only the publish job is given, for docker's standard input.
+# PC18, PC21: the release pushes to ghcr.io/better-ade/computer (public) and ghcr.io/better-ade/ade-computer (private),
+# after the image tests and the secret scan, and what it pushes is the tested images (tests/test_publish.sh runs
+# publish.sh). It needs no secret: every sign-in is to ghcr.io, with GitHub's own token on docker's standard input.
 static_release() { T=static_release; local f0="$FAILS" r=.github/workflows/release.yml bad
   job() { awk -v j="  $1:" '$0 == j { p = 1; next } /^  [a-z]+:$/ { p = 0 } p' "$r"; }
   # ready, image, release, publish, each after the one before; the images are tested and pushed, and nothing is built later
@@ -298,21 +298,30 @@ static_release() { T=static_release; local f0="$FAILS" r=.github/workflows/relea
     END { exit !(t && p && t < p) }' || fail "an image is pushed before its tests, or is not the tested one"
   grep -Eq 'docker (buildx )?build ' "$r" .github/publish.sh && fail "the release builds an image that is not tested"
   job publish | grep -qx '          bash .github/publish.sh' || fail "the publish job does not run publish.sh"
-  # the secrets: ready only asks whether they are there, publish uses them, no other job names them
-  job ready | grep -qF "HAVE: \"\${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}\"" && job ready | grep -q '::error::the secrets.*exit 1' ||
-    fail "a release without the Docker Hub secrets does not stop first"
-  [ "$(job ready | grep -c 'secrets\.')" = 1 ] || fail "the ready job is given a secret"
-  { job image; job release; } | grep -Eq 'DOCKERHUB|secrets[.:]' && fail "a job other than publish is given a Docker Hub secret"
-  # the token: in the environment and piped to docker login; nowhere else
-  bad="$(job publish | grep 'DOCKERHUB_TOKEN' | grep -vxF '          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"' |
-    grep -vxF "          printf '%s' \"\$DOCKERHUB_TOKEN\" | docker login docker.io -u \"\$DOCKERHUB_USERNAME\" --password-stdin" || true)"
-  [ -z "$bad" ] || fail "the Docker Hub token is used other than on docker login's standard input: $bad"
-  grep -q 'docker login docker\.io .*--password-stdin' "$r" || fail "the release does not sign in to Docker Hub on standard input"
+  # no Docker Hub and no secret: nothing for the ready job to wait for
+  bad="$(grep -Ein 'docker\.io|docker ?hub|betterade|secrets[.:]' "$r" .github/publish.sh || true)"
+  [ -z "$bad" ] || fail "the release names Docker Hub or a secret: $bad"
+  job ready | grep -Eqi 'secret|::error::' && fail "the ready job has a secret gate"
+  grep -q "public=ghcr.io/better-ade/computer\$" .github/publish.sh || fail "publish.sh does not publish ghcr.io/better-ade/computer"
+  # every sign-in: ghcr.io, with GitHub's own token on docker's standard input; publish.sh itself never reads the token
+  bad="$(grep 'docker login' "$r" | sed 's/^ *//' | grep -vxF "printf '%s' \"\$GH_TOKEN\" | docker login ghcr.io -u \"\$GITHUB_ACTOR\" --password-stdin" || true)"
+  [ -z "$bad" ] || fail "a registry sign-in is not to ghcr.io with GitHub's token on standard input: $bad"
+  job publish | grep -q 'docker login ghcr.io' || fail "the publish job does not sign in to ghcr.io"
+  bad="$(grep 'GH_TOKEN' "$r" | grep -v 'docker login ghcr.io' | grep -vE '^ *(- )?(env: \{ )?GH_TOKEN: "\$\{\{ github\.token \}\}"( \})?$' || true)"
+  [ -z "$bad" ] || fail "GH_TOKEN is not GitHub's token, or is used other than on docker login's standard input: $bad"
   grep -Eq 'docker login.* (-p|--password)[ =]' "$r" && fail "a registry password is on a command line"
-  # the launcher and the README name the public image
-  grep -q 'betterade/ade-computer:${VERSION:-latest}' bin/ade-computer || fail "the launcher's default image is not the one on Docker Hub"
-  grep -q "docker pull betterade/ade-computer:$(tr -d ' \n' < VERSION)\$" README.md || fail "README does not say how to pull this version"
+  grep -Eq 'GH_TOKEN|GITHUB_TOKEN|github\.token|docker login' .github/publish.sh && fail "publish.sh signs in or reads GitHub's token"
+  # the launcher, the README and the contract name the public image, and nobody is asked to sign in
+  grep -qF 'DEFAULT_IMAGE="${ADE_COMPUTER_IMAGE:-ghcr.io/better-ade/computer:${VERSION:-latest}}"' bin/ade-computer ||
+    fail "the launcher's default image is not ghcr.io/better-ade/computer"
+  grep -q "^docker pull ghcr.io/better-ade/computer:$(tr -d ' \n' < VERSION)\$" README.md || fail "README does not say how to pull this version"
   grep -q 'docker login' README.md && fail "README still asks for a registry sign-in"
+  grep -q 'no sign-in' README.md || fail "README does not say no sign-in is needed"
+  grep -qF -- '- **Name:** `ghcr.io/better-ade/computer:<version>`' .ade/context/computer.md &&
+    grep -qF -- '- **Default image:** `ghcr.io/better-ade/computer:<VERSION of this repo>`' .ade/context/computer.md ||
+    fail ".ade/context/computer.md does not name ghcr.io/better-ade/computer"
+  bad="$(grep -Ein 'docker\.io|docker ?hub|betterade' bin/ade-computer README.md .ade/context/computer.md || true)"
+  [ -z "$bad" ] || fail "Docker Hub is still named: $bad"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # PC18: the notice in the image names every program of versions.env by its pin

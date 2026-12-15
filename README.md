@@ -142,12 +142,12 @@ something else, the script stops and leaves it. On such a machine the desktop li
 
 ### The published image
 
-The release workflow publishes `betterade/ade-computer:<version>` (and `:latest`) on Docker Hub, for linux/amd64 and
-linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one published. It
-is public, so you need no sign-in:
+The release workflow publishes `ghcr.io/better-ade/computer:<version>` (and `:latest`) on GitHub's registry, for
+linux/amd64 and linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one
+published. It is public, so you need no sign-in:
 
 ```
-docker pull betterade/ade-computer:0.1.9
+docker pull ghcr.io/better-ade/computer:0.1.9
 ```
 
 The same release is kept as a private copy at `ghcr.io/better-ade/ade-computer`.
@@ -167,7 +167,7 @@ bin/ade-computer stop web                                          # stopped; it
 bin/ade-computer rm web                                            # asks, then removes it and its home
 ```
 
-Without `--image` it uses `betterade/ade-computer:<this version>` (from Docker Hub, no sign-in) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
+Without `--image` it uses `ghcr.io/better-ade/computer:<this version>` (public, no sign-in) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
 
 Each computer gets:
 - its own container `ade-computer-<name>` and home volume `ade-computer-<name>-home` (kept until `rm`; `rm --keep-home`
