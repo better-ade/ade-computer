@@ -5,10 +5,16 @@ import base64, importlib.machinery, importlib.util, io, json, os, stat, sys, tem
 
 here = os.path.dirname(os.path.abspath(__file__))
 path = os.path.join(here, "..", "image", "desktop-mcp.py")
-loader = importlib.machinery.SourceFileLoader("desktop_mcp", path)
-spec = importlib.util.spec_from_loader("desktop_mcp", loader)
-m = importlib.util.module_from_spec(spec)
-loader.exec_module(m)
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("desktop_mcp", path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("desktop_mcp", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+m = load()
 
 FAILS = []
 
@@ -56,7 +62,11 @@ class Desk:
         return [{"app": a, "title": f"{a} window", "hidden": False} for a, *_ in self.wins]
 
     def keysym_ok(self, name):
-        return name in {"a", "s", "Return", "Escape", "Tab", "F2", "eacute"}
+        # as XStringToKeysym: a keysym's name, or its number (0x74) or Unicode code point (U0074)
+        hexd = "0123456789abcdefABCDEF"
+        return (name in {"a", "s", "t", "Return", "Escape", "Tab", "F2", "eacute", "Undo", "Alt_L", "Control_L", "Super_L"}
+                or (name[:2] == "0x" and len(name) > 2 and all(c in hexd for c in name[2:]))
+                or (name[:1] == "U" and len(name) > 1 and all(c in hexd for c in name[1:])))
 
 
 class Run:
@@ -243,7 +253,9 @@ def _():
     for app, classes in (("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal")), ("better-terminal", ()),
                          ("codium", ("vscodium", "VSCodium")), ("putty", ("putty", "Putty")),
                          ("xfce4-appfinder", ("xfce4-appfinder", "Xfce4-appfinder")), ("atril", ("xterm", "XTerm")),
-                         ("python3.12", ("better-terminal", "Better-terminal"))):
+                         ("python3.12", ("better-terminal", "Better-terminal")),
+                         ("exo-desktop-item-edit", ("exo-desktop-item-edit", "Exo-desktop-item-edit")),
+                         ("xfce4-keyboard-settings", ("xfce4-keyboard-settings", "Xfce4-keyboard-settings"))):
         desk = Desk(wins=[(app, classes, 0, 0, 1600, 900)], focus=(app, classes))
         s, desk, run = server(desk)
         shot(s)
@@ -266,20 +278,20 @@ def _():
     t_ = [m.XDOTOOL, "type", "--clearmodifiers", "--file", "-"]
     ret = [m.XDOTOOL, "key", "--clearmodifiers", "Return"]
     first, second = text.split("\n")
-    assert [(c[0], c[1]) for c in run.calls] == [(t_, first), (ret, None), (t_, second)], f"xdotool got {run.calls}"
+    assert [(c[0], c[1]) for c in run.calls] == [(t_, first), (ret, None), (t_, second)], f"xdotool got {[c[:2] for c in run.calls]}"
     assert all("UTF-8" in c[2].get("LC_ALL", "") for c in run.calls), "xdotool is not given a UTF-8 locale"
     run.calls.clear()
     err, out, _ = call(s, "type", app="xev", text="a\r\n\nb\n")
     assert not err and [(c[0], c[1]) for c in run.calls] == [(t_, "a"), (ret, None), (ret, None), (t_, "b"), (ret, None)], \
-        f"blank lines and CRLF: xdotool got {run.calls}"
-    # the keyboard moving to another app between lines stops the rest
+        f"blank lines and CRLF: xdotool got {[c[:2] for c in run.calls]}"
+    # the keyboard moving to another app between lines stops the rest, before the Return
     run.calls.clear()
-    focus = iter([("xev", ("xev", "Xev")), ("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal"))])
+    focus = iter([("xev", ("xev", "Xev"))] + [("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal"))] * 3)
     desk.focused_app = lambda: next(focus)
     err, out, _ = call(s, "type", app="xev", text="one\ntwo")
-    assert err and "Bash" in out and "1 of 2 lines" in out and "nothing was sent" not in out.lower() \
-        and [(c[0], c[1]) for c in run.calls] == [(t_, "one"), (ret, None)], \
-        f"typing went on in another app: {out} {run.calls}"
+    assert err and "Bash" in out and "3 of 7 characters" in out and "nothing was sent" not in out.lower() \
+        and [(c[0], c[1]) for c in run.calls] == [(t_, "one")], \
+        f"typing went on in another app: {out} {[c[:2] for c in run.calls]}"
     del desk.focused_app
     log = os.path.join(t, "desktop.log")
     assert stat.S_IMODE(os.stat(log).st_mode) == 0o600, oct(os.stat(log).st_mode)
@@ -293,11 +305,31 @@ def _():
     os.chmod(log, 0o644)
     call(s, "key", app="xev", keys="Return")
     assert stat.S_IMODE(os.stat(log).st_mode) == 0o600, "the log stays readable by others"
+    # a refused act logs no key text the agent gave, and an app's name cannot make a line of its own
+    before = open(log, encoding="utf-8").read().splitlines()
+    for keys in ("hunter2-secret", "a hunter2-secret", "alt+F2 s a", "0x74 hunter2"):
+        err, out, _ = call(s, "key", app="xev", keys=keys)
+        assert err, f"the keys {keys!r} are not refused"
+    forged = "xev\n2026-01-01T00:00:00Z key app=forged \x1b[2J" + "y" * 60
+    err, out, _ = call(s, "click", app=forged, x=5, y=5)
+    assert err, "a click naming another app is not refused"
+    err, out, _ = call(s, "type", app=forged, text="hunter2")
+    assert err, "typing naming another app is not refused"
+    added = open(log, encoding="utf-8").read().splitlines()[len(before):]
+    assert len(added) == 6, f"not one log line per act: {added}"
+    for x in added:
+        assert "hunter2" not in x and "alt+F2" not in x and "0x74" not in x, f"the log holds the agent's keys: {x!r}"
+        assert x[:4].isdigit() and not x.startswith("2026-01-01T"), f"a forged log line: {x!r}"
+        assert all(ch.isprintable() for ch in x), f"a control character in the log: {x!r}"
+    for x in added[4:]:
+        app_field = x.split(" app=", 1)[1]
+        assert app_field.startswith("xev2026-01-01T") and len(app_field.split(" refused:")[0]) <= 40, \
+            f"app is not cleaned and cut to 40 characters: {x!r}"
     # key: one combination at a time, checked, never anything xdotool would read as an option or a command
     run.calls.clear()
-    err, out, _ = call(s, "key", app="xev", keys="ctrl+s Return")
-    assert not err and [c[0] for c in run.calls] == [[m.XDOTOOL, "key", "--clearmodifiers", "ctrl+s"],
-                                                       [m.XDOTOOL, "key", "--clearmodifiers", "Return"]], run.calls
+    err, out, _ = call(s, "key", app="xev", keys="Tab ctrl+s")
+    assert not err and [c[0] for c in run.calls] == [[m.XDOTOOL, "key", "--clearmodifiers", "Tab"],
+                                                       [m.XDOTOOL, "key", "--clearmodifiers", "ctrl+s"]], run.calls
     for bad in ("exec", "-h", "ctrl+exec", "a;b", "type", "", "ctrl++"):
         run.calls.clear()
         err, out, _ = call(s, "key", app="xev", keys=bad)
@@ -310,6 +342,96 @@ def _():
     shot(s2)
     err, out, _ = call(s2, "type", app="xev", text="secret-words")
     assert err and "secret" not in out, f"a failure is not reported, or shows the text: {out}"
+
+
+XEV, TERM = ("xev", ("xev", "Xev")), ("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal"))
+
+
+@test("key_each_combination")
+def _():
+    # the checks run again before every combination; one that holds ctrl, alt or super ends the act; no raw key codes
+    s, desk, run = server()
+    shot(s)
+    k = lambda c: [m.XDOTOOL, "key", "--clearmodifiers", c]  # noqa: E731
+    # the keyboard moves to a terminal after the first combination: the rest is not sent, and the answer says how much was
+    focus = iter([XEV] + [TERM] * 5)
+    desk.focused_app = lambda: next(focus)
+    err, out, _ = call(s, "key", app="xev", keys="a s Return")
+    assert err and "Bash" in out and "1 of 3 key combinations" in out and "nothing was sent" not in out.lower() \
+        and [c[0] for c in run.calls] == [k("a")], f"keys went on in a terminal: {out} {[c[:2] for c in run.calls]}"
+    del desk.focused_app
+    # the person moves the mouse after the first combination: the rest is not sent
+    run.calls.clear()
+    at = desk.at
+    moves = iter([at] + [(400, 400)] * 5)
+    desk.pointer = lambda: next(moves)
+    err, out, _ = call(s, "key", app="xev", keys="a s")
+    assert err and "moved" in out and "1 of 2 key combinations" in out and [c[0] for c in run.calls] == [k("a")], \
+        f"keys went on after the person moved the mouse: {out} {[c[:2] for c in run.calls]}"
+    del desk.pointer
+    desk.at = at
+    # xdotool fails on the second: the answer says one was sent
+    run.calls.clear()
+    s.run = lambda argv, input=None, env=None: (run(argv, input, env), 1 if len(run.calls) > 1 else 0)[1]
+    err, out, _ = call(s, "key", app="xev", keys="a s Return")
+    assert err and "1 of 3 key combinations" in out and len(run.calls) == 2, f"a failure part-way: {out} {[c[:2] for c in run.calls]}"
+    s.run = run
+    # a combination that holds ctrl, alt or super can open or switch windows: it must be the act's last, else nothing is sent
+    for keys in ("alt+F2 t", "alt+Tab a s Return", "ctrl+s Return", "super+a a", "Alt_L a", "Control_L+a a",
+                 "Super_L Return", "meta+a a", "CTRL+s a", "shift+ctrl+s a"):
+        run.calls.clear()
+        err, out, _ = call(s, "key", app="xev", keys=keys)
+        assert err and "nothing was sent" in out.lower() and not run.calls, f"keys after ctrl, alt or super are sent: {keys!r} {out}"
+    run.calls.clear()
+    err, out, _ = call(s, "key", app="xev", keys="a ctrl+s")
+    assert not err and [c[0] for c in run.calls] == [k("a"), k("ctrl+s")], f"ctrl+s as the last combination: {out} {[c[:2] for c in run.calls]}"
+    run.calls.clear()
+    err, out, _ = call(s, "key", app="xev", keys="shift+a Tab Return")
+    assert not err and len(run.calls) == 3, f"shift ends an act: {out}"
+    # keys are written as names, never as codes
+    for bad in ("0x74", "U0074", "ctrl+0x74", "a 0x74", "U20AC", "0X74", "28"):
+        run.calls.clear()
+        err, out, _ = call(s, "key", app="xev", keys=bad)
+        assert err and not run.calls, f"the key code {bad!r} is not refused: {out}"
+    run.calls.clear()
+    err, out, _ = call(s, "key", app="xev", keys="Undo t")
+    assert not err and len(run.calls) == 2, f"a key name that starts with U is refused: {out}"
+
+
+@test("type_each_line_break")
+def _():
+    # a line break (\r\n, \r or \n) is a Return and a tab a Tab, each pressed alone, each after the checks again
+    s, desk, run = server()
+    shot(s)
+    t_ = [m.XDOTOOL, "type", "--clearmodifiers", "--file", "-"]
+    ret = [m.XDOTOOL, "key", "--clearmodifiers", "Return"]
+    tab = [m.XDOTOOL, "key", "--clearmodifiers", "Tab"]
+    err, out, _ = call(s, "type", app="xev", text="a\rb\tc\r\n")
+    assert not err and [(c[0], c[1]) for c in run.calls] == [(t_, "a"), (ret, None), (t_, "b"), (tab, None), (t_, "c"),
+                                                              (ret, None)], f"\\r and \\t: xdotool got {[c[:2] for c in run.calls]}"
+    # the keyboard moves to a terminal: no Return or Tab is pressed after it, and the answer says what was typed
+    for text, good, calls, said in (("one\ntwo", 1, [(t_, "one")], "the first 3 of 7 characters"),
+                                    ("one\rtwo", 1, [(t_, "one")], "the first 3 of 7 characters"),
+                                    ("one\ttwo", 1, [(t_, "one")], "the first 3 of 7 characters"),
+                                    ("one\r\ntwo", 1, [(t_, "one")], "the first 3 of 8 characters"),
+                                    ("one\ntwo", 2, [(t_, "one"), (ret, None)], "the first 4 of 7 characters")):
+        run.calls.clear()
+        focus = iter([XEV] * good + [TERM] * 5)
+        desk.focused_app = lambda: next(focus)
+        err, out, _ = call(s, "type", app="xev", text=text)
+        assert err and "Bash" in out and said in out and "nothing was sent" not in out.lower() \
+            and [(c[0], c[1]) for c in run.calls] == calls, f"{text!r} went on in a terminal: {out} {[c[:2] for c in run.calls]}"
+        if (ret, None) in calls:
+            assert "1 Return" in out, f"the answer hides the Return that went out: {out}"
+    del desk.focused_app
+    # the person moves the mouse after the first line: no Return
+    run.calls.clear()
+    at = desk.at
+    moves = iter([at] + [(400, 400)] * 5)
+    desk.pointer = lambda: next(moves)
+    err, out, _ = call(s, "type", app="xev", text="one\ntwo")
+    assert err and "moved" in out and [(c[0], c[1]) for c in run.calls] == [(t_, "one")], f"after a move: {out} {[c[:2] for c in run.calls]}"
+    del desk.pointer
 
 
 @test("person_has_the_mouse")
@@ -370,6 +492,26 @@ def _():
     live[101] = False
     shot(c)
     assert stat.S_IMODE(os.stat(os.path.join(t, "desktop.lock")).st_mode) == 0o600, "the lock file is open to others"
+    # the holder's idle limit counts, not the limit of the session that asks
+    d, *_ = server(state=t, clock=lambda: now[0], idle=300)
+    e, *_ = server(state=t, clock=lambda: now[0], idle=1)
+    d.pid, e.pid = 404, 505
+    live.update({303: False, 404: True, 505: True})
+    shot(d)
+    now[0] += 5
+    err, text, _ = call(e, "screenshot")
+    assert err and "in use" in text and "5 idle minutes" in text, f"a session's own idle limit frees the desktop: {text}"
+    now[0] += 296
+    shot(e)
+    # the lock is in the home the system gives this user, whatever HOME says
+    import pwd
+    home, os.environ["HOME"] = os.environ.get("HOME"), tempfile.mkdtemp()
+    try:
+        other = load()
+    finally:
+        os.environ["HOME"] = home
+    want = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".local", "state", "ade-computer")
+    assert other.STATE == want, f"the lock follows HOME: {other.STATE}, not {want}"
 
 
 @test("mcp_protocol")
@@ -395,6 +537,26 @@ def _():
     m.serve(s, io.BytesIO(b'not json\n{"jsonrpc":"2.0","id":9,"method":"ping"}\n'), out)
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[0]["error"]["code"] == -32700 and lines[1] == {"jsonrpc": "2.0", "id": 9, "result": {}}, lines
+    # params that is not an object: an error (-32602) for that request, and the server goes on, saying nothing on stderr
+    import contextlib
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        m.serve(s, io.BytesIO(b'{"jsonrpc":"2.0","id":5,"method":"tools/call","params":["x"]}\n'
+                              b'{"jsonrpc":"2.0","id":6,"method":"initialize","params":"x"}\n'
+                              b'{"jsonrpc":"2.0","id":7,"method":"tools/call","params":7}\n'
+                              b'{"jsonrpc":"2.0","id":10,"method":"tools/list","params":[]}\n'
+                              b'{"jsonrpc":"2.0","id":11,"method":"tools/list","params":0}\n'
+                              b'{"jsonrpc":"2.0","id":12,"method":"tools/list","params":false}\n'
+                              b'{"jsonrpc":"2.0","id":13,"method":"tools/list","params":""}\n'
+                              b'{"jsonrpc":"2.0","method":"notifications/initialized","params":["x"]}\n'
+                              b'{"jsonrpc":"2.0","id":8,"method":"ping","params":null}\n'
+                              b'{"jsonrpc":"2.0","id":9,"method":"ping"}\n'), out)
+    lines = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [(x.get("id"), x.get("error", {}).get("code")) for x in lines[:7]] == \
+        [(5, -32602), (6, -32602), (7, -32602), (10, -32602), (11, -32602), (12, -32602), (13, -32602)] \
+        and lines[7:] == [{"jsonrpc": "2.0", "id": 8, "result": {}}, {"jsonrpc": "2.0", "id": 9, "result": {}}], \
+        f"params that is not an object: {lines}"
+    assert not err.getvalue(), f"stderr: {err.getvalue()!r}"
 
 
 print("ok" if not FAILS else f"FAIL {len(FAILS)}")

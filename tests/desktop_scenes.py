@@ -136,6 +136,8 @@ def typed(out):
             s += chr(ks & 0xffffff)
         elif ks in (0xff0d, 0xff8d):
             s += "\n"
+        elif ks == 0xff09:
+            s += "\t"
     return s
 
 
@@ -153,6 +155,13 @@ def to_shot(c, x, y, size):
 def desk_size():
     got = re.search(r"dimensions:\s+(\d+)x(\d+)", sh("xdpyinfo", "-display", ":1").stdout)
     return int(got.group(1)), int(got.group(2))
+
+
+def background(x11, size):
+    """A spot on the desktop's background (xfdesktop), with room for a menu below it and to its right if there is one."""
+    near = [(gx, gy) for gy in range(150, size[1] // 2, 40) for gx in range(size[0] // 2, size[0] - 250, 60)]
+    return next((s for s in near + [(gx, gy) for gy in range(40, size[1], 40) for gx in range(40, size[0], 60)]
+                 if x11.app_at(*s)[0] == "xfdesktop"), None)
 
 
 # ---------- the scenes ----------
@@ -239,12 +248,31 @@ def scene_names():
     err, text, _ = c.call("click", app="xev", x=spot[0], y=spot[1])
     time.sleep(0.4)
     say(err and "otherapp" in text and len(events(ob)) == n, "act_names_its_app", f"otherapp claiming xev's pid: {text}")
+    # the keyboard moves to otherapp part-way through a key act: the checks run before each combination, so the rest is
+    # not sent, and the answer says how many were (none of them reach a window beyond that number)
+    activate(wa)
+    c.shot()
+    na, nb = len(events(oa, "KeyPress")), len(events(ob, "KeyPress"))
+
+    def mover():
+        for _ in range(1000):
+            if len(events(oa, "KeyPress")) > na:
+                sh("xdotool", "windowactivate", "--sync", str(int(wb, 16)), timeout=15)
+                return
+            time.sleep(0.005)
+    th = threading.Thread(target=mover)
+    th.start()
+    err, text, _ = c.call("key", app="xev", keys=" ".join(["a"] * 50))
+    th.join()
+    time.sleep(0.5)
+    got_a, got_b = len(events(oa, "KeyPress")) - na, len(events(ob, "KeyPress")) - nb
+    sent = re.search(r"the first (\d+) of 50 key combinations were sent", text)
+    sent = int(sent.group(1)) if sent else -1
+    say(err and "otherapp" in text and 1 <= got_a and got_a + got_b <= sent < 50, "act_names_its_app",
+        f"the keyboard moved to otherapp part-way: {text}; xev got {got_a} keys, otherapp {got_b}")
     # a menu opened by an app counts as that app: the desktop's own menu (xfdesktop), from a right click on it
     x11 = m.X11(":1")
-    # a spot on the desktop's background with room for the menu below it and to its right, else any
-    near = [(gx, gy) for gy in range(150, size[1] // 2, 40) for gx in range(size[0] // 2, size[0] - 250, 60)]
-    spot = next((s for s in near + [(gx, gy) for gy in range(40, size[1], 40) for gx in range(40, size[0], 60)]
-                 if x11.app_at(*s)[0] == "xfdesktop"), None)
+    spot = background(x11, size)
     if not spot:
         say(False, "act_names_its_app", "no spot on the desktop's background")
     else:
@@ -275,7 +303,8 @@ def scene_typing():
     activate(wid)
     c = Client()
     c.shot()
-    text = '-n "it\'s" $(touch /tmp/pc19-pwned) `id` pc19-secret \\ \'q\'\nnaïve café über ß'
+    text = '-n "it\'s" $(touch /tmp/pc19-pwned) `id` pc19-secret \\ \'q\'\nnaïve café\tüber\rß'
+    want = text.replace("\r", "\n")  # a line break is a Return, whichever it is
     hits, stop = [], threading.Event()
 
     def scan():
@@ -294,7 +323,7 @@ def scene_typing():
     stop.set()
     t.join()
     got = typed(out)
-    say(not err and got == text, "typed_text_is_private", f"the window got exactly the text: {got == text} ({said or 'sent'}; got {got!r})")
+    say(not err and got == want, "typed_text_is_private", f"the window got exactly the text: {got == want} ({said or 'sent'}; got {got!r})")
     say(not hits, "typed_text_is_private", f"the text is in no process's arguments (seen in {sorted(set(hits))})")
     say(not os.path.exists("/tmp/pc19-pwned"), "typed_text_is_private", "nothing in the text ran")
     log = os.path.expanduser("~/.local/state/ade-computer/desktop.log")
@@ -341,6 +370,13 @@ def scene_one():
     say(err and "in use" in text, "one_agent_at_a_time", f"a second session: {text}")
     err, text, _ = b.call("windows")
     say(err and "in use" in text, "one_agent_at_a_time", f"a second session's windows: {text}")
+    # another HOME is not another desktop, and the holder's idle limit counts, not the asker's
+    os.makedirs("/tmp/pc19-home", exist_ok=True)
+    c = Client(dict(X, HOME="/tmp/pc19-home", ADE_DESKTOP_IDLE="1"))
+    time.sleep(1.5)
+    err, text, _ = c.call("screenshot")
+    say(err and "in use" in text, "one_agent_at_a_time", f"a session with another HOME and a 1 second idle limit: {text}")
+    c.close()
     time.sleep(3.5)
     err, text, _ = b.call("screenshot")
     say(not err, "one_agent_at_a_time", f"after the first was idle: {text}")
@@ -362,6 +398,29 @@ def scene_shells():
         f = f"/home/ade/Desktop/ade-computer-{app}.desktop"
         launch[app] = re.sub(r" %[A-Za-z]", "", re.search(r"^Exec=(.*)$", open(f).read(), re.M).group(1))
     launch["run dialog"] = "xfce4-appfinder --collapsed"
+    os.makedirs("/tmp/pc19-launchers", exist_ok=True)
+    launch["launcher editor"] = "exo-desktop-item-edit --create-new /tmp/pc19-launchers"
+    launch["shortcut settings"] = "xfce4-keyboard-settings"
+    # the Run dialog's shortcut with keys after it (a review's live run): refused before anything is sent
+    spot = background(x11, size)
+    if not spot:
+        say(False, "no_command_windows", "no spot on the desktop's background")
+    else:
+        c = Client()
+        c.shot()
+        s = to_shot(c, *spot, size)
+        c.call("click", app="xfdesktop", x=s[0], y=s[1])
+        time.sleep(0.5)
+        c.shot()
+        before = {w["id"] for w in x11.windows()}
+        mark = "/tmp/pc19-run-dialog"
+        keys = "alt+F2 t o u c h space slash t m p slash p c 1 9 minus r u n minus d i a l o g Return"
+        err, text, _ = c.call("key", app=x11.focused_app()[0], keys=keys)
+        time.sleep(3)
+        opened = [w["app"] for w in x11.windows() if w["id"] not in before and not w["hidden"]]
+        say(err and "nothing was sent" in text.lower() and not opened and not os.path.exists(mark), "no_command_windows",
+            f"alt+F2 with keys after it: {text}; new windows: {opened}")
+        c.close()
     for i, (what, cmd) in enumerate(launch.items()):
         before = {w["id"] for w in x11.windows()}
         subprocess.Popen(["sh", "-c", f"exec {cmd}"], env=X, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

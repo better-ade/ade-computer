@@ -133,5 +133,21 @@ The container is still the wall, as `.ade/context/computer.md` says.
 The hub's switch and the permission prompts (V8). A second, hidden desktop for agents. Plain machines (`install.sh` without
 the image) and the Mac. Anthropic's own computer use tool, which needs a direct API call and not a Claude Code session.
 
+## Fix round 1 (the review of PR #25, at fd8af3c)
+Each finding has a failing test first. The `_logic` tests are in `tests/desktop_mcp_unit.py`; the others are image
+scenes in `tests/desktop_scenes.py`.
+
+| Finding | Fix | Tests |
+|---|---|---|
+| HIGH-1: one `key` act could reach a terminal or the Run dialog (alt+F2, then the keys of a command) | Checks 1 to 3 run again before every combination. A combination that holds ctrl, alt, super, meta or hyper must be the act's last; otherwise the act is refused before anything is sent (choice: end the act there, not wait and check). Keys written as codes (`0x74`, `U0074`, a bare number) are refused. A part-way stop says how many combinations were sent. | `key_each_combination_logic`; `act_names_its_app` (the keyboard moves part-way through 50 keys) and `no_command_windows` (the alt+F2 act opens nothing) |
+| MEDIUM-2: `type` pressed Return before checking, missed a lone `\r`, and could say "the rest was not typed" after a Return | Each line break (`\n`, `\r`, `\r\n`) is pressed as Return and each `\t` as Tab (choice: treat a tab like a line break, not refuse it), each after checks 1 to 3. A part-way stop says how many characters and how many Returns went out. | `type_each_line_break_logic`, `typed_text_is_private_logic` (the old order test changed); `typed_text_is_private` (a `\r` and a `\t` typed into a real window) |
+| MEDIUM-3: two more windows run commands | `exo-desktop-item-edit` and `xfce4-keyboard-settings` are in check 2's list | `no_command_windows_logic`; `no_command_windows` (both opened and refused) |
+| LOW-4: the lock followed `HOME` and the asker's idle limit | The state folder is the account's home from `pwd`. The lock records the holder's idle limit, and the asker uses it. | `one_agent_at_a_time_logic`; `one_agent_at_a_time` (another `HOME` and a 1 second limit are still told it is in use) |
+| LOW-5: a refusal logged the agent's keys, and `app` went to the log as given | Refusals log a reason with no agent text. `app` loses control characters and line breaks, and is cut to 40 characters. | `typed_text_is_private_logic` |
+| LOW-6: a `params` that is not an object | JSON-RPC error -32602. The server keeps serving and writes nothing to stderr. | `mcp_protocol_logic` |
+
+What stays: a gap of a few milliseconds between a part's check and its xdotool call (the table above, "A window opens
+between the check and the click").
+
 ## Verification record
 None yet.

@@ -10,33 +10,55 @@
 # Four checks before every click, drag, scroll, type or key; a refusal sends nothing:
 #   1. it names its app: the app of the window really there (the process that owns it, as the X server knows it), else
 #      it is refused and told which app is there. A window whose program cannot be told is refused.
-#   2. no windows that run commands: terminals, the ADE terminal, VSCodium, PuTTY, the Run dialog (commands belong in
-#      Bash, where the hub's guards are), even when the act names them
+#   2. no windows that run commands: terminals, the ADE terminal, VSCodium, PuTTY, the Run dialog, the launcher and
+#      shortcut editors (commands belong in Bash, where the hub's guards are), even when the act names them
 #   3. the person's hand wins: when the mouse has moved since the last screenshot, a new screenshot first
 #   4. one agent session at a time: another is told the desktop is in use until this one has been idle for 5 minutes
-#      (ADE_DESKTOP_IDLE seconds, for tests) or has ended
+#      (ADE_DESKTOP_IDLE seconds, for tests; the holder's own limit, kept in the lock) or has ended
+# type and key run checks 1 to 3 again before each part they send: each line, each Return or Tab, each key combination.
+# A key combination that holds ctrl, alt or super (it can open or switch windows) ends its act.
 # Typed text goes to xdotool on stdin, never in a process's arguments; the log (~/.local/state/ade-computer/desktop.log,
-# 0600) has the time, the tool, the app and the number of characters, never the text, and nothing goes to stderr after
-# the start. It runs only in the image's container (/etc/ade-computer-image) and only on :1, whatever DISPLAY says.
-import base64, ctypes, ctypes.util, datetime, fcntl, io, json, math, os, subprocess, sys, tempfile, time
+# 0600, in the home the system gives this user) has the time, the tool, the app and the number of characters, never the
+# text or the keys, and nothing goes to stderr after the start. It runs only in the image's container
+# (/etc/ade-computer-image) and only on :1, whatever DISPLAY says.
+import base64, ctypes, ctypes.util, datetime, fcntl, io, json, math, os, pwd, subprocess, sys, tempfile, time
 
 MARK, DISPLAY = "/etc/ade-computer-image", ":1"
 XDOTOOL, SCROT = "/usr/bin/xdotool", "/usr/bin/scrot"
 # the programs whose windows run commands, by their program's name or their window's class (lower case)
+# (exo-desktop-item-edit: a launcher's command; xfce4-keyboard-settings: a shortcut's command)
 SHELLS = {"xfce4-terminal", "better-terminal", "codium", "vscodium", "code", "putty", "xfce4-appfinder",
-          "xterm", "uxterm", "gnome-terminal-server", "x-terminal-emulator"}
+          "xterm", "uxterm", "gnome-terminal-server", "x-terminal-emulator", "exo-desktop-item-edit",
+          "xfce4-keyboard-settings"}
 LONG, PIXELS = 1568, 1_150_000
 IDLE = 300
-STATE = os.path.join(os.path.expanduser("~"), ".local", "state", "ade-computer")
+# the home the system gives this user, not $HOME: another HOME is not another desktop
+STATE = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".local", "state", "ade-computer")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 WHEEL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 # xdotool's own names for the modifiers (they are no keysyms)
 ALIASES = {"ctrl", "control", "alt", "shift", "super", "meta"}
+# a combination that holds one of these can open or switch windows (alt+F2, alt+Tab, ctrl+alt+t): it ends a key act
+HOLDS = {"ctrl", "control", "alt", "super", "meta", "control_l", "control_r", "alt_l", "alt_r", "super_l", "super_r",
+         "meta_l", "meta_r", "hyper_l", "hyper_r"}
+HEX = set("0123456789abcdefABCDEF")
 
 
 class Refused(Exception):
-    """An act that is not done; its text is the answer the agent gets."""
+    """An act that is not done; its text is the answer the agent gets, `logged` what the log keeps (no agent's text)."""
+    def __init__(self, text, logged=None):
+        super().__init__(text)
+        self.logged = text if logged is None else logged
+
+
+def bare(why):
+    """A refusal's reason without its "nothing was sent", for an act that sent part of itself."""
+    return why.replace(". Nothing was sent", "").replace(": nothing was sent", "")
+
+
+def printable(text):
+    return "".join(ch for ch in text if ch.isprintable())
 
 
 class NoDisplay(Exception):
@@ -341,7 +363,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["app", "text"], "properties": {
          "app": {"type": "string"}, "text": {"type": "string"}}}},
     {"name": "key", "description": "Press keys in the window that has the keyboard, which must be app's: one or more "
-     "combinations with spaces between, like \"ctrl+s\" or \"Tab Tab Return\" (X keysym names).",
+     "combinations with spaces between, like \"ctrl+s\" or \"Tab Tab Return\" (X keysym names, never codes). A "
+     "combination that holds ctrl, alt or super must be the last of its act.",
      "inputSchema": {"type": "object", "required": ["app", "keys"], "properties": {
          "app": {"type": "string"}, "keys": {"type": "string"}}}},
 ]
@@ -368,16 +391,18 @@ class Server:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             held = os.read(fd, 100).split()
-            if len(held) == 2 and held[0].isdigit():
+            if len(held) >= 2 and held[0].isdigit():
                 pid, at = int(held[0]), float(held[1])
+                # the holder's idle limit, not this session's own
+                limit = int(held[2]) if len(held) >= 3 and held[2].isdigit() and int(held[2]) > 0 else IDLE
                 idle = self.now() - at
-                if pid != self.pid and alive(pid) and idle < self.idle:
+                if pid != self.pid and alive(pid) and idle < limit:
                     raise Refused(f"the desktop is in use by another agent session (idle {int(idle)}s): it is free when "
-                                  f"that session ends or after {int(self.idle // 60) or self.idle} idle "
-                                  f"{'minutes' if self.idle >= 60 else 'seconds'}")
+                                  f"that session ends or after {int(limit // 60) or limit} idle "
+                                  f"{'minutes' if limit >= 60 else 'seconds'}")
             os.lseek(fd, 0, 0)
             os.ftruncate(fd, 0)
-            os.write(fd, f"{self.pid} {self.now()}\n".encode())
+            os.write(fd, f"{self.pid} {self.now()} {int(self.idle)}\n".encode())
         finally:
             os.close(fd)
 
@@ -399,7 +424,8 @@ class Server:
         try:
             fd = self._file("desktop.log", os.O_WRONLY | os.O_APPEND)
             stamp = datetime.datetime.fromtimestamp(self.now(), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            os.write(fd, f"{stamp} {tool} app={app} {what}\n".encode())
+            # an app's name is the agent's text: no control character or line break, at most 40 characters
+            os.write(fd, f"{stamp} {tool} app={printable(app)[:40]} {printable(what)}\n".encode())
             os.close(fd)
         except OSError:
             pass
@@ -463,46 +489,68 @@ class Server:
         if name == "unknown":
             raise Refused("the program of that window cannot be told: nothing was sent")
         if name.lower() != app.lower():
-            raise Refused(f"that is {name}, not {app}: nothing was sent")
+            raise Refused(f"that is {name}, not {app}: nothing was sent", logged=f"that is {name}, not the app named: nothing was sent")
 
-    def xdo(self, argv, text=None):
+    def xdo(self, argv, text=None, after=""):
         if self.run([XDOTOOL, *argv], input=text, env=env()) != 0:
-            raise Refused("xdotool failed: the act may be partly done; take a new screenshot")
+            raise Refused(f"xdotool failed{' after ' + after if after else ''}: the act may be partly done; take a new "
+                          "screenshot")
+
+    def again(self, app, done, said):
+        """Checks 1 to 3 before each part of a type or key act. done: whether a part went out; said: how much did."""
+        try:
+            self.ready()
+            self.check(app, self.desk.focused_app())
+        except Refused as e:
+            if not done:
+                raise
+            raise Refused(f"{said}; the rest were not: {bare(str(e))}", logged=f"{said}; the rest were not: {bare(e.logged)}") from None
+
+    def typing(self, app, text):
+        # xdotool 3.20160805 drops a newline (its keymap gives \r for Return), and would press Return for a \r and Tab
+        # for a \t unchecked: each run of text is typed, and each line break and tab pressed as its own key; checks 1
+        # to 3 run again before every one of them
+        done = returns = 0
+        try:
+            for kind, piece, upto in pieces(text):
+                said = f"the first {done} of {len(text)} characters were typed" + \
+                    (f", {returns} Return{'s' if returns != 1 else ''} among them" if returns else "")
+                self.again(app, done, said)
+                if kind == "type":
+                    self.xdo(["type", "--clearmodifiers", "--file", "-"], text=piece, after=said if done else "")
+                else:
+                    self.xdo(["key", "--clearmodifiers", piece], after=said if done else "")
+                    returns += piece == "Return"
+                done = upto
+        finally:
+            if done:
+                self.log("type", app, f"{len(text)} characters" if done == len(text) else f"{done} of {len(text)} characters")
+        return [{"type": "text", "text": "done"}]
+
+    def pressing(self, app, combos):
+        # one combination per xdotool call (it would read a command's name in its arguments as a next command), each
+        # after checks 1 to 3 again
+        sent = 0
+        try:
+            for c in combos:
+                said = f"the first {sent} of {len(combos)} key combinations were sent"
+                self.again(app, sent, said)
+                self.xdo(["key", "--clearmodifiers", c], after=said if sent else "")
+                sent += 1
+        finally:
+            if sent:
+                self.log("key", app, f"{sent} keys" if sent == len(combos) else f"{sent} of {len(combos)} keys")
+        return [{"type": "text", "text": "done"}]
 
     def act(self, name, args):
         app = self.named(args)
-        if name in ("type", "key"):
-            if name == "type":
-                text = args.get("text")
-                if not isinstance(text, str) or not text or "\0" in text:
-                    raise Refused("text must be some text")
-            else:
-                combos = keys(args.get("keys"), self.desk.keysym_ok)
-            self.ready()
-            self.check(app, self.desk.focused_app())
-            if name == "type":
-                # xdotool 3.20160805 drops a newline (its keymap gives \r for Return): each line is typed and Return
-                # pressed between them; the keyboard must still be with app before each later line
-                lines = text.replace("\r\n", "\n").split("\n")
-                try:
-                    for i, line in enumerate(lines):
-                        if i:
-                            self.xdo(["key", "--clearmodifiers", "Return"])
-                            if line:
-                                try:
-                                    self.check(app, self.desk.focused_app())
-                                except Refused as e:
-                                    raise Refused(f"the first {i} of {len(lines)} lines were typed, the rest was not: "
-                                                  + str(e).replace(". Nothing was sent", "").replace(": nothing was sent", ""))
-                        if line:
-                            self.xdo(["type", "--clearmodifiers", "--file", "-"], text=line)
-                finally:
-                    self.log("type", app, f"{len(text)} characters")
-            else:
-                for c in combos:
-                    self.xdo(["key", "--clearmodifiers", c])
-                self.log("key", app, f"{len(combos)} keys")
-            return [{"type": "text", "text": "done"}]
+        if name == "type":
+            text = args.get("text")
+            if not isinstance(text, str) or not text or "\0" in text:
+                raise Refused("text must be some text")
+            return self.typing(app, text)
+        if name == "key":
+            return self.pressing(app, keys(args.get("keys"), self.desk.keysym_ok))
         self.ready()
         x, y = self.spot(args)
         self.check(app, self.desk.app_at(x, y))
@@ -545,15 +593,19 @@ class Server:
         try:
             return self.act(name, args)
         except Refused as e:
-            self.log(name, args.get("app") if isinstance(args.get("app"), str) else "-", f"refused: {e}")
+            self.log(name, args.get("app") if isinstance(args.get("app"), str) else "-", f"refused: {e.logged}")
             raise
 
     def handle(self, msg):
         if not isinstance(msg, dict):
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "not a request"}}
-        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params")
+        if params is None:
+            params = {}
         if mid is None:
             return None  # a notification
+        if not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
         if method == "initialize":
             v = params.get("protocolVersion")
             return ok(mid, {"protocolVersion": v if v in VERSIONS else "2025-06-18", "capabilities": {"tools": {}},
@@ -584,9 +636,45 @@ def keys(value, keysym_ok):
         raise Refused("at most 50 key combinations at a time")
     for c in combos:
         parts = c.split("+")
-        if not all(p and all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in p) and (p.lower() in ALIASES or keysym_ok(p)) for p in parts):
-            raise Refused(f"{c} is not a key combination (X keysym names joined by +, like ctrl+s)")
+        if not all(p and all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in p) for p in parts):
+            raise Refused(f"{c} is not a key combination (X keysym names joined by +, like ctrl+s)",
+                          logged="keys that are no key combinations: nothing was sent")
+        if any(coded(p) for p in parts):
+            raise Refused(f"{c} is a key code: write each key by its name (like t, Return or ctrl+s). Nothing was sent",
+                          logged="a key written as a code: nothing was sent")
+        if not all(p.lower() in ALIASES or keysym_ok(p) for p in parts):
+            raise Refused(f"{c} is not a key combination (X keysym names joined by +, like ctrl+s)",
+                          logged="keys that are no key combinations: nothing was sent")
+    for c in combos[:-1]:
+        if any(p.lower() in HOLDS for p in c.split("+")):
+            raise Refused(f"{c} holds ctrl, alt or super, so it can open or switch windows: it must be the last key "
+                          "combination of an act; send the rest in another. Nothing was sent",
+                          logged="keys after a combination with ctrl, alt or super: nothing was sent")
     return combos
+
+
+def coded(p):
+    """A key written as a number, which no one reading the keys can check: 0x74 (a keysym), U0074 (a code point) or 28
+    (xdotool reads a number as a key code)."""
+    return p[:2].lower() == "0x" or (p[0] == "U" and len(p) > 1 and set(p[1:]) <= HEX) or (len(p) > 1 and p.isdigit())
+
+
+def pieces(text):
+    """Typed text in the order it is sent: ("type", a run of text), ("key", "Return") for a line break (\r\n, \r or \n)
+    and ("key", "Tab") for a tab; each with how many of the text's characters are done after it."""
+    out, start, i = [], 0, 0
+    while i < len(text):
+        if text[i] in "\r\n\t":
+            if start < i:
+                out.append(("type", text[start:i], i))
+            n = 2 if text.startswith("\r\n", i) else 1
+            out.append(("key", "Tab" if text[i] == "\t" else "Return", i + n))
+            i = start = i + n
+        else:
+            i += 1
+    if start < len(text):
+        out.append(("type", text[start:], len(text)))
+    return out
 
 
 def ok(mid, result):

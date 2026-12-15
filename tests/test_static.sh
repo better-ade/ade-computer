@@ -405,7 +405,7 @@ desktop_tool_listed() { T=desktop_tool_listed; local f0="$FAILS" n bad C=.ade/co
     fail "install_desktop does not install ade-desktop-mcp"
   head -1 image/desktop-mcp.py | grep -qx '#!/usr/bin/python3 -I' || fail "ade-desktop-mcp does not run Ubuntu's python3 in isolated mode"
   bad="$(grep -Eo '^ *(import [a-z0-9_., ]+|from [a-zA-Z_.]+ import)' image/desktop-mcp.py | sed -E 's/^ *(import|from) //; s/ import$//' |
-    tr ', ' '\n\n' | grep -v '^$' | grep -Evx 'base64|ctypes|ctypes\.util|datetime|fcntl|io|json|math|os|subprocess|sys|tempfile|time|PIL|PIL\.Image' || true)"
+    tr ', ' '\n\n' | grep -v '^$' | grep -Evx 'base64|ctypes|ctypes\.util|datetime|fcntl|io|json|math|os|pwd|subprocess|sys|tempfile|time|PIL|PIL\.Image' || true)"
   [ -z "$bad" ] || fail "ade-desktop-mcp imports more than Python's own modules and Pillow: $(echo $bad)"
   sed -n '/^### The desktop tool for agents/,/^##/p' README.md | grep -q 'ade-desktop-mcp' &&
     sed -n '/^### The desktop tool for agents/,/^##/p' README.md | grep -qi 'sees the whole desktop' || fail "the README has no section on ade-desktop-mcp and what it sees"
