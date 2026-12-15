@@ -4,7 +4,7 @@ An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and e
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
 Status: version `0.1.9`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
-See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
+See `docs/stories/`. Clone this repo (`git clone https://github.com/better-ade/ade-computer`) and run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
 [ade](https://github.com/better-ade/ade-cli), the command (in the image); [ade-brain](https://github.com/better-ade/ade-brain), the
@@ -281,5 +281,5 @@ bash tests/run.sh                                 # this repo's own check (no Do
 ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh      # also builds the image and starts computers from it (CI does this)
 ```
 
-CI runs the second form on an Ubuntu runner for linux/amd64 on every pull request; the repo is private, so CI builds
-one architecture and the release builds both.
+CI runs the second form on an Ubuntu runner for linux/amd64 on every pull request; the release builds both
+architectures.

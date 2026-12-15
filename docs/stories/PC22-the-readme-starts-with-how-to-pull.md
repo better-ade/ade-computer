@@ -18,3 +18,5 @@ file, desktop on 127.0.0.1:6080); then open the address and type the password.
    the launcher and with `docker run` from the published image and a password file, says no sign-in is needed, and
    neither signs in nor names the private package (`quick_start` in tests/test_static.sh).
 2. `bash tests/run.sh` is green.
+
+Added 2026-12-16, after the owner made the repo public: the README no longer says the repo is private (`quick_start`).

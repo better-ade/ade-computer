@@ -404,6 +404,7 @@ quick_start() { T=quick_start; local f0="$FAILS" VER q
   printf '%s\n' "$q" | grep -q "ADE_COMPUTER_PASSWORD_FILE=.* ghcr.io/better-ade/computer:$VER\$" || fail "Quick start's docker run does not use the published image with a password file"
   printf '%s\n' "$q" | grep -qi 'no sign-in' || fail "Quick start does not say no sign-in is needed"
   ! printf '%s\n' "$q" | grep -Eq 'docker login|ghcr.io/better-ade/ade-computer' || fail "Quick start signs in or names the private package"
+  ! grep -qi 'repo is private' README.md || fail "the README still says the repo is private"
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
