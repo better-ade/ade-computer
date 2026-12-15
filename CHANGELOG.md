@@ -2,7 +2,8 @@
 
 ## 0.1.9
 
-- The image is public on Docker Hub, as `betterade/ade-computer`: starting a computer needs no registry sign-in (PC18).
+- The image is public on GitHub's registry, as `ghcr.io/better-ade/computer`: starting a computer needs no registry
+  sign-in (PC18, PC21).
 - VSCodium 1.143.17232 replaces Visual Studio Code, whose licence does not let us publish it. `code` still starts it;
   extensions come from the Open VSX shop: install yours again. Older VS Code settings stay in `~/.config/Code`,
   unused (PC18).

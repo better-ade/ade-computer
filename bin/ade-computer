@@ -40,7 +40,7 @@ unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer
 here="$(cd "$(dirname "$0")" && pwd)"
 VERSION="$(tr -d ' \n' < "$here/../VERSION" 2> /dev/null)"
-DEFAULT_IMAGE="${ADE_COMPUTER_IMAGE:-betterade/ade-computer:${VERSION:-latest}}"
+DEFAULT_IMAGE="${ADE_COMPUTER_IMAGE:-ghcr.io/better-ade/computer:${VERSION:-latest}}"
 CONF="$HOME/.config/ade/computers"
 PORT_FIRST=6080; PORT_LAST=6179
 IN_PW=/run/ade-computer/password
