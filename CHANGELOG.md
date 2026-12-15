@@ -16,6 +16,8 @@
 - The release tests the image on both architectures, and publishes those very images (PC18).
 - `third-party.txt`, in the image, names every bundled program, its licence and its source (PC18).
 - ade-cli 0.2.24: its install opens a short wizard (PC18).
+- The ADE terminal 0.41.0 (PC20): the sub-terminal strip sits beside the terminal, a ring shows a working agent, a
+  sub-terminal closes from a right-click menu, the lead agent wears a crown, and a faded edge shows more to scroll.
 
 ## 0.1.8
 
