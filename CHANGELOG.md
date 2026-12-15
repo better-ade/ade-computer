@@ -16,6 +16,8 @@
 - The release tests the image on both architectures, and publishes those very images (PC18).
 - `third-party.txt`, in the image, names every bundled program, its licence and its source (PC18).
 - ade-cli 0.2.24: its install opens a short wizard (PC18).
+- `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
+  hub turns it on (PC19).
 
 ## 0.1.8
 

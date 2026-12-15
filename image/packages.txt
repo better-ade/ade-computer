@@ -83,6 +83,10 @@ dbus-x11
 xvfb
 x11vnc
 x11-utils
+# the desktop tool for agents (PC19): the mouse and keyboard, screenshots, and scaling them
+xdotool
+scrot
+python3-pil
 novnc
 websockify
 tini
