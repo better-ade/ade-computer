@@ -166,8 +166,10 @@ A driver's machine is installed with `image/install.sh --tools` (and `--desktop`
   4. one agent session at a time: `~/.local/state/ade-computer/desktop.lock` (0600, pid and last use); another session's
      every tool is told the desktop is in use until the holder ends or has been idle 5 minutes (`ADE_DESKTOP_IDLE`
      seconds, for tests).
-- **Typing:** the text goes to `xdotool type --file -` on stdin, never in a process's arguments; `key` runs one checked
-  combination per xdotool call (xdotool would read a command name in its arguments as a next command).
+- **Typing:** each line goes to `xdotool type --file -` on stdin, never in a process's arguments, with Return pressed
+  between lines (xdotool 3.20160805 drops a newline); before each later line the keyboard must still be with the named
+  app. `key` runs one checked combination per xdotool call (xdotool would read a command name in its arguments as a
+  next command).
 - **Log:** `~/.local/state/ade-computer/desktop.log`, 0600: UTC time, tool, `app=`, and the number of characters (type),
   keys (key) or the spot; refusals with their reason. Never the text.
 - **Not a wall:** an app can start another program, a key can be a desktop shortcut, a yes to a wrong click is still a

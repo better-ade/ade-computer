@@ -262,16 +262,31 @@ def _():
     text = '-n "it\'s" $(touch /tmp/pwned) `id` \\ \'q\'\nnaïve café über'
     err, out, _ = call(s, "type", app="xev", text=text)
     assert not err, out
-    argv, stdin, env = run.calls[0]
-    assert argv == [m.XDOTOOL, "type", "--clearmodifiers", "--file", "-"], f"xdotool's arguments are {argv}"
-    assert stdin == text, "the text did not go through stdin, unchanged"
-    assert "UTF-8" in env.get("LC_ALL", ""), "xdotool is not given a UTF-8 locale"
+    # xdotool 3.20160805 drops a newline (it finds \r for Return, not \n): each line is typed, Return between them
+    t_ = [m.XDOTOOL, "type", "--clearmodifiers", "--file", "-"]
+    ret = [m.XDOTOOL, "key", "--clearmodifiers", "Return"]
+    first, second = text.split("\n")
+    assert [(c[0], c[1]) for c in run.calls] == [(t_, first), (ret, None), (t_, second)], f"xdotool got {run.calls}"
+    assert all("UTF-8" in c[2].get("LC_ALL", "") for c in run.calls), "xdotool is not given a UTF-8 locale"
+    run.calls.clear()
+    err, out, _ = call(s, "type", app="xev", text="a\r\n\nb\n")
+    assert not err and [(c[0], c[1]) for c in run.calls] == [(t_, "a"), (ret, None), (ret, None), (t_, "b"), (ret, None)], \
+        f"blank lines and CRLF: xdotool got {run.calls}"
+    # the keyboard moving to another app between lines stops the rest
+    run.calls.clear()
+    focus = iter([("xev", ("xev", "Xev")), ("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal"))])
+    desk.focused_app = lambda: next(focus)
+    err, out, _ = call(s, "type", app="xev", text="one\ntwo")
+    assert err and "Bash" in out and "1 of 2 lines" in out and "nothing was sent" not in out.lower() \
+        and [(c[0], c[1]) for c in run.calls] == [(t_, "one"), (ret, None)], \
+        f"typing went on in another app: {out} {run.calls}"
+    del desk.focused_app
     log = os.path.join(t, "desktop.log")
     assert stat.S_IMODE(os.stat(log).st_mode) == 0o600, oct(os.stat(log).st_mode)
     body = open(log, encoding="utf-8").read()
     for piece in ("naïve", "pwned", "it's", "café", "$(", "-n"):
         assert piece not in body, f"the log holds the text ({piece!r}): {body}"
-    line = body.strip().splitlines()[-1]
+    line = next(x for x in body.splitlines() if " type " in x)
     assert " type " in line and "app=xev" in line and f"{len(text)} characters" in line, f"the log line is {line!r}"
     assert line[:4].isdigit() and "T" in line.split()[0], f"no time in {line!r}"
     # a log made by someone else with wider rights is narrowed again

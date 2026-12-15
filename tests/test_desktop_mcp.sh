@@ -39,7 +39,7 @@ if ! docker build -q -t "$IMG" image > "$TMP/build.log" 2>&1; then tail -40 "$TM
 echo "built in $(( $(date +%s) - t0 ))s"
 
 # 1: no :1 (DISPLAY names a display that answers), or no marker: one line, exit 1
-r="$(docker run --rm --entrypoint /bin/bash "$IMG" -c 'Xvfb :0 -screen 0 640x480x24 -nolisten tcp & sleep 2
+r="$(docker run --rm --entrypoint /bin/bash "$IMG" -c 'Xvfb :0 -screen 0 640x480x24 -nolisten tcp > /dev/null 2>&1 & sleep 2
   DISPLAY=:0 ade-desktop-mcp < /dev/null 2> /tmp/e; echo "exit $? lines $(wc -l < /tmp/e) $(cat /tmp/e)"' 2>&1)"
 case "$r" in "exit 1 lines 1 "*:1*) echo "pass desktop_tool_only_here without :1: $r" >> "$TMP/scenes" ;;
   *) echo "FAIL desktop_tool_only_here: without :1 (DISPLAY=:0 answers): $r" | tee -a "$TMP/scenes" ;; esac

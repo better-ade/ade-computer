@@ -481,8 +481,23 @@ class Server:
             self.ready()
             self.check(app, self.desk.focused_app())
             if name == "type":
-                self.xdo(["type", "--clearmodifiers", "--file", "-"], text=text)
-                self.log("type", app, f"{len(text)} characters")
+                # xdotool 3.20160805 drops a newline (its keymap gives \r for Return): each line is typed and Return
+                # pressed between them; the keyboard must still be with app before each later line
+                lines = text.replace("\r\n", "\n").split("\n")
+                try:
+                    for i, line in enumerate(lines):
+                        if i:
+                            self.xdo(["key", "--clearmodifiers", "Return"])
+                            if line:
+                                try:
+                                    self.check(app, self.desk.focused_app())
+                                except Refused as e:
+                                    raise Refused(f"the first {i} of {len(lines)} lines were typed, the rest was not: "
+                                                  + str(e).replace(". Nothing was sent", "").replace(": nothing was sent", ""))
+                        if line:
+                            self.xdo(["type", "--clearmodifiers", "--file", "-"], text=line)
+                finally:
+                    self.log("type", app, f"{len(text)} characters")
             else:
                 for c in combos:
                     self.xdo(["key", "--clearmodifiers", c])
