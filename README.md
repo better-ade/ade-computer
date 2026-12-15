@@ -21,6 +21,34 @@ A computer is not given your home folder, your keys or the Docker socket, and a 
 when you name one. It can reach the internet and, on Docker Desktop, services on this machine that listen on localhost:
 see "What a computer can reach" below.
 
+## Quick start
+
+You need Docker. The image is public, for linux/amd64 and linux/arm64, so no sign-in:
+
+```
+docker pull ghcr.io/better-ade/computer:0.1.9
+```
+
+Start a computer with the launcher, from a clone of this repo. It makes the computer's password, starts it, and prints
+its address and where the password is:
+
+```
+bin/ade-computer up try
+```
+
+Or with Docker alone:
+
+```
+mkdir -p ~/.config/ade/computers/try && chmod 700 ~/.config/ade/computers/try
+( umask 077; head -c 12 /dev/urandom | base64 | tr -d '/+=' > ~/.config/ade/computers/try/password )
+docker run -d --name ade-computer-try -v ade-computer-try-home:/home/ade -p 127.0.0.1:6080:6080 \
+  -v ~/.config/ade/computers/try/password:/run/ade-computer/password:ro \
+  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.9
+```
+
+Then open http://127.0.0.1:6080 and type the password from `~/.config/ade/computers/try/password`. On first start it
+downloads Claude Code (about 400 MB); sign in to Claude and GitHub inside the computer.
+
 ## The image
 
 ```
