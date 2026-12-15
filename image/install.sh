@@ -1,23 +1,25 @@
 #!/bin/bash
-# install.sh --tools | --desktop | --all: the whole installation of an ADE computer, as root, on Ubuntu 24.04: the
-# Dockerfile runs it (both parts), and so can a plain Ubuntu 24.04 machine (sudo bash image/install.sh --tools; another
+# install.sh --tools | --desktop | --all | --claude: the whole installation of an ADE computer, as root, on Ubuntu
+# 24.04: the Dockerfile runs it (both parts), and so can a plain Ubuntu 24.04 machine (sudo bash image/install.sh --tools; another
 # driver's machine that has its own desktop runs --tools only). It reads packages.txt and versions.env beside it, asks
 # nothing, and is safe to run again: what is already installed at its pin (stamps in /var/lib/ade-computer) is not
 # fetched again, so a second run needs no network.
 #   --tools    everything but the desktop: the [tools] packages of packages.txt (Ubuntu's versions, named, no
 #              recommended packages); each pinned tool of versions.env from its publisher over https, checked against
-#              its sha256 before use (Node, bun, gitleaks, Claude Code, ade, the Playwright MCP and its Chromium) or,
-#              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VS Code, DBeaver, the ADE terminal,
+#              its sha256 before use (Node, bun, gitleaks, ade, Chromium, and Claude Code outside the image) or,
+#              for the Gemini CLI, against npm's sha512 integrity; the desktop apps (VSCodium, DBeaver, the ADE terminal,
 #              PuTTY, DB Browser for SQLite, psql, mysql, sqlite3, Atril, LibreOffice); the marker /etc/ade-computer (the
 #              version); the user ade. Nothing in it assumes a container.
 #   --desktop  the [desktop] packages (XFCE, Xvfb, x11vnc, noVNC, websockify, tini) and the computer's own scripts:
 #              ade-computer-start (the desktop behind its password), ade-computer-health, ade-computer-terminal, and the
 #              "Start here" launcher.
+#   --claude   Claude Code alone, at its pin: what a started image runs once (start.sh), because the image is public and
+#              Claude Code's terms don't let us hand out a copy of it.
 # Building the image (ADE_COMPUTER_IMAGE=1, set by the Dockerfile only) adds what only the image may do: the base
 # image's user ubuntu gives up uid 1000 to ade; the container marker /etc/ade-computer-image; the apps' menu entries
-# replaced by ours; Brave (the desktop's browser: in the menu, on the Desktop, where links open; its usage pings off);
-# the code, chromium and brave wrappers on PATH; /etc/profile.d/ade-computer.sh; the Gemini CLI's system
-# settings (/etc/gemini-cli/settings.json: no self-update, no usage statistics); the apt lists removed. On any other
+# replaced by ours; Chromium in the menu, on the Desktop and where links open (its usage reports off); the code and
+# chromium wrappers on PATH; what is in it, with its licences (/usr/local/share/ade-computer/third-party.txt);
+# /etc/profile.d/ade-computer.sh; the Gemini CLI's system settings (/etc/gemini-cli/settings.json: no self-update, no usage statistics); the apt lists removed. On any other
 # machine no user is removed, an existing ade account keeps its sudo rules, a Node already in /usr/local is used rather
 # than replaced, apt lists and other packages' files are left alone. A user ade the script creates gets sudo without a
 # password (README). Nothing here holds or takes a secret.
@@ -32,15 +34,18 @@ IMAGE=0; [ "${ADE_COMPUTER_IMAGE:-}" = 1 ] && IMAGE=1
 # the architecture, from dpkg (so one Dockerfile serves both), and the name each publisher uses for it
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
-  amd64) DBEAVER_ARCH=x86_64; RUST_ARCH=x86_64; JAVA_ARCH=x64; NODE_ARCH=x64; BUN_BUILD=bun-linux-x64-baseline; GITLEAKS_ARCH=x64; CLAUDE_ARCH=x64 ;;
-  arm64) DBEAVER_ARCH=aarch64; RUST_ARCH=aarch64; JAVA_ARCH=aarch64; NODE_ARCH=arm64; BUN_BUILD=bun-linux-aarch64; GITLEAKS_ARCH=arm64; CLAUDE_ARCH=arm64 ;;
+  amd64) CHROMIUM_ARCH=x86_64; PW_ARCH=64; DBEAVER_ARCH=x86_64; RUST_ARCH=x86_64; JAVA_ARCH=x64; NODE_ARCH=x64; BUN_BUILD=bun-linux-x64-baseline; GITLEAKS_ARCH=x64; CLAUDE_ARCH=x64 ;;
+  arm64) CHROMIUM_ARCH=arm64; PW_ARCH=-arm64; DBEAVER_ARCH=aarch64; RUST_ARCH=aarch64; JAVA_ARCH=aarch64; NODE_ARCH=arm64; BUN_BUILD=bun-linux-aarch64; GITLEAKS_ARCH=arm64; CLAUDE_ARCH=arm64 ;;
   *) die "no pins for the architecture $ARCH (amd64 and arm64 only)" ;;
 esac
 STAMPS=/var/lib/ade-computer/installed
+# the licences of programs whose own files don't carry them
+LICENSES=/usr/local/share/ade-computer/licenses
 # sha <NAME>: NAME_SHA256_<arch> from versions.env
 sha() { local v="${1}_SHA256_${ARCH}"; printf '%s' "${!v}"; }
-# fetch <url> <file> <sha256>: https only (redirects too); the file is removed unless its sha256 matches
-fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$1 does not match its pinned sha256"; }; }
+# fetch <url> <file> <sha256>: https only (redirects too); the file is removed unless its sha256 matches. A download that
+# stalls for a minute is given up, and a failed download is not called a wrong sha256
+fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 -o "$2" "$1" || { rm -f "$2"; die "cannot download $1"; }; echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$1 does not match its pinned sha256"; }; }
 # integrity <file>: the file's sha512 as npm writes it (sha512-<base64>), to compare with a pinned registry integrity
 integrity() { python3 -c 'import base64, hashlib, sys; print("sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode())' "$1"; }
 # have <key> / done_ <key>: a pinned install already made at this version and architecture (key = name-version)
@@ -97,10 +102,13 @@ install_tools() {
   elif ! have "node-$NODE_VERSION"; then
     fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" "$t/node.tar.xz" "$(sha NODE)"
     tar -xJf "$t/node.tar.xz" -C /usr/local --strip-components=1 --no-same-owner --exclude='*.md' --exclude=LICENSE
+    install -d "$LICENSES"; tar -xJOf "$t/node.tar.xz" "node-v${NODE_VERSION}-linux-${NODE_ARCH}/LICENSE" > "$LICENSES/node.txt"
     done_ "node-$NODE_VERSION"; fi
   if ! have "bun-$BUN_VERSION"; then
     fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_BUILD}.zip" "$t/bun.zip" "$(sha BUN)"
     unzip -q -o "$t/bun.zip" -d "$t" && install -m 755 "$t/$BUN_BUILD/bun" /usr/local/bin/bun && ln -sf bun /usr/local/bin/bunx
+    fetch "https://raw.githubusercontent.com/oven-sh/bun/bun-v${BUN_VERSION}/LICENSE.md" "$t/bun.txt" "$BUN_LICENSE_SHA256"
+    install -d "$LICENSES"; install -m 644 "$t/bun.txt" "$LICENSES/bun.txt"
     done_ "bun-$BUN_VERSION"; fi
   # the languages (PC17), each in its own folder in /opt with its programs linked into /usr/local/bin; Python is apt's
   if ! have "go-$GO_VERSION"; then
@@ -124,15 +132,11 @@ install_tools() {
     link_bins "/opt/java-$JAVA_VERSION/bin"; done_ "java-$JAVA_VERSION"; fi
   if ! have "gitleaks-$GITLEAKS_VERSION"; then
     fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" "$t/gitleaks.tar.gz" "$(sha GITLEAKS)"
-    tar -xzf "$t/gitleaks.tar.gz" -C "$t" gitleaks && install -m 755 "$t/gitleaks" /usr/local/bin/gitleaks
+    tar -xzf "$t/gitleaks.tar.gz" -C "$t" gitleaks LICENSE && install -m 755 "$t/gitleaks" /usr/local/bin/gitleaks
+    install -d "$LICENSES"; install -m 644 "$t/LICENSE" "$LICENSES/gitleaks.txt"
     done_ "gitleaks-$GITLEAKS_VERSION"; fi
-  # Claude Code: the native build at the pin, kept in /opt (a home may be a volume); in the image neither its own
-  # updater nor ade's daily `claude update` moves it (DISABLE_AUTOUPDATER, ADE_NO_CLAUDE_UPDATE); no login is here
-  if ! have "claude-$CLAUDE_VERSION"; then
-    fetch "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-${CLAUDE_ARCH}/claude" "$t/claude" "$(sha CLAUDE)"
-    install -d /opt/claude && install -m 755 "$t/claude" "/opt/claude/claude-${CLAUDE_VERSION}"
-    ln -sf "/opt/claude/claude-${CLAUDE_VERSION}" /usr/local/bin/claude
-    done_ "claude-$CLAUDE_VERSION"; fi
+  # Claude Code is not in the image: its terms don't let us hand out a copy. A started computer downloads it (--claude)
+  [ "$IMAGE" = 1 ] || install_claude "$t"
   # ade: the release v<ADE_CLI_VERSION>: its ade must match both the pinned sha256 and the one its release.json (itself
   # pinned) names; ade-cli's own install.sh at that tag then stamps the version in. The environment cannot move the pin.
   if ! have "ade-$ADE_CLI_VERSION"; then
@@ -149,15 +153,13 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     printf '%s\n' "$ADE_CLI_VERSION" > "$t/ade-cli/VERSION"
     bash "$t/ade-cli/install.sh" /usr/local < /dev/null
     done_ "ade-$ADE_CLI_VERSION"; fi
-  # the Playwright MCP, and Chromium through its own Playwright, for every user (PLAYWRIGHT_BROWSERS_PATH). Its
-  # Chromium download has no published sha256 (README).
+  # the Playwright MCP, for every user (PLAYWRIGHT_BROWSERS_PATH); then the one Chromium, where its Playwright looks
   export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
   if ! have "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; then
     npm install -g --no-fund --no-audit "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}"
-    playwright-mcp install-browser chromium
-    chmod -R a+rX /opt/ms-playwright
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "playwright-mcp-$PLAYWRIGHT_MCP_VERSION"; fi
+  install_chromium "$t"
   # the Gemini CLI: the registry's tarball at the pin (npm pack writes it as published), checked against the pinned
   # integrity, then unpacked as it is, for every user. It has no dependencies; its optional ones (keytar, node-pty)
   # would come from the registry unpinned (npm fetched them even with --omit=optional), so npm does not install it.
@@ -175,7 +177,6 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     npm cache clean --force > /dev/null 2>&1; rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
     done_ "gemini-cli-$GEMINI_CLI_VERSION"; fi
   install -m 755 "$here/apps.sh" /usr/local/bin/ade-computer-apps
-  if [ "$IMAGE" = 1 ]; then install_brave "$t"; fi
   install_apps "$t"
   rm -rf "$t"
   # the marker an ADE computer has, in the image and on a plain machine: one line, the version
@@ -184,8 +185,8 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
     # the container-only marker (the desktop listens beyond loopback only where it exists), the sandbox-aware wrappers
     # on PATH, and every login shell's settings: the pins stay pinned, the browser is found
     echo "$ADE_COMPUTER_VERSION" > /etc/ade-computer-image
-    install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
     install -m 755 "$here/code.sh" /usr/local/bin/code
+    install -D -m 644 "$here/third-party.txt" /usr/local/share/ade-computer/third-party.txt
     printf '%s\n' '# ade-computer (image/install.sh): pinned tools stay at their pins; Playwright finds its Chromium' \
       'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 ADE_NO_AUTO_UPDATE=1 ADE_NO_CLAUDE_UPDATE=1' \
       '# Java, and what `go install` and `cargo install` put in the home (after everything else on PATH)' \
@@ -201,37 +202,57 @@ sys.exit(0 if ok else 1)' "$t/release.json" "$ADE_CLI_VERSION" "$ADE_CLI_SHA256"
   install_user
 }
 
-# install_brave <tmp>: Brave, the desktop's browser (image only: on a plain Ubuntu 24.04, AppArmor refuses the user
-# namespace its sandbox needs), before install_apps, which makes it the default. Its release zip, not its .deb: the
-# .deb needs brave-keyring, which only Brave's apt repository has, and the image adds no repository. Unpacked whole
-# into /opt/brave.com/brave; its libraries are Chromium's, already in packages.txt. Its cron job (which would add that
-# repository) is removed: the pin stays pinned. Then the brave wrapper on PATH, and its managed policies: no usage
-# pings or statistics (nothing about use leaves the computer without a yes), no default-browser check (the image makes
-# it the default). The policy names are in the pinned build's binary.
-install_brave() { local t="$1" d=/opt/brave.com/brave
-  if ! have "brave-$BRAVE_VERSION"; then
-    fetch "https://github.com/brave/brave-browser/releases/download/v${BRAVE_VERSION}/brave-browser-${BRAVE_VERSION}-linux-${ARCH}.zip" "$t/brave.zip" "$(sha BRAVE)"
-    rm -rf "$d"; install -d /opt/brave.com; unzip -q "$t/brave.zip" -d "$d"; rm -rf "$d/cron"; chmod -R a+rX "$d"
-    done_ "brave-$BRAVE_VERSION"; fi
-  install -m 755 "$here/brave.sh" /usr/local/bin/brave
-  install -d -m 755 /etc/brave/policies/managed
-  printf '%s\n' '{' '  "BraveP3AEnabled": false,' '  "BraveStatsPingEnabled": false,' '  "BraveWebDiscoveryEnabled": false,' \
-    '  "MetricsReportingEnabled": false,' '  "DefaultBrowserSettingEnabled": false' '}' > /etc/brave/policies/managed/ade-computer.json
+# install_claude <tmp>: Claude Code's native build at the pin, kept in /opt (a home may be a volume); in the image neither
+# its own updater nor ade's daily `claude update` moves it (DISABLE_AUTOUPDATER, ADE_NO_CLAUDE_UPDATE); no login is here
+install_claude() { local t="$1"
+  if ! have "claude-$CLAUDE_VERSION"; then
+    fetch "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-${CLAUDE_ARCH}/claude" "$t/claude" "$(sha CLAUDE)"
+    install -d /opt/claude && install -m 755 "$t/claude" "/opt/claude/claude-${CLAUDE_VERSION}"
+    ln -sfn "/opt/claude/claude-${CLAUDE_VERSION}" /usr/local/bin/claude
+    done_ "claude-$CLAUDE_VERSION"; fi
+}
+# install_chromium <tmp>: the one browser, the desktop's and the agents'. It sits in /opt/chromium; the folder the Playwright
+# MCP looks in (its own revision's name) points there, so the MCP and `ade shot` find it with nothing to configure
+install_chromium() { local t="$1" d=/opt/chromium b=/opt/ms-playwright key full shell f
+  if ! have "chromium-$CHROMIUM_VERSION"; then
+    # a Chromium somebody else put there stays: ours is known by the file .ade-computer in it
+    [ ! -e "$d" ] || [ -e "$d/.ade-computer" ] || die "$d is already there and is not from this script: move it away, then run this again"
+    fetch "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/${CHROMIUM_RELEASE}/ungoogled-chromium-${CHROMIUM_VERSION}-${CHROMIUM_ARCH}_linux.tar.xz" "$t/chromium.tar.xz" "$(sha CHROMIUM)"
+    rm -rf "$d.ade-new"; install -d "$d.ade-new"; tar -xJf "$t/chromium.tar.xz" -C "$d.ade-new" --strip-components=1 --no-same-owner; rm -f "$t/chromium.tar.xz"
+    rm -f "$d.ade-new/chromedriver" "$d.ade-new"/locales/*.pak.info; : > "$d.ade-new/.ade-computer"; chmod -R a+rX "$d.ade-new"
+    rm -rf "$d"; mv "$d.ade-new" "$d"
+    done_ "chromium-$CHROMIUM_VERSION"; fi
+  key="chromium-$CHROMIUM_VERSION-mcp-$PLAYWRIGHT_MCP_VERSION"
+  if ! have "$key"; then
+    read -r full shell < <(python3 -c 'import json, sys
+r = {b["name"]: b["revision"] for b in json.load(open(sys.argv[1]))["browsers"]}
+print(r["chromium"], r["chromium-headless-shell"])' "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/browsers.json") || die "the Playwright MCP names no Chromium revision"
+    rm -rf "$b/chromium-$full" "$b/chromium_headless_shell-$shell"
+    install -d "$b/chromium-$full" "$b/chromium_headless_shell-$shell/chrome-headless-shell-linux$PW_ARCH"
+    ln -sfn "$d" "$b/chromium-$full/chrome-linux$PW_ARCH"
+    ln -sfn "$d/chrome" "$b/chromium_headless_shell-$shell/chrome-headless-shell-linux$PW_ARCH/chrome-headless-shell"
+    for f in "$b/chromium-$full" "$b/chromium_headless_shell-$shell"; do touch "$f/INSTALLATION_COMPLETE" "$f/DEPENDENCIES_VALIDATED"; done
+    chmod -R a+rX "$b"; done_ "$key"; fi
+  [ "$IMAGE" = 1 ] || return 0
+  install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
+  install -d -m 755 /etc/chromium/policies/managed
+  printf '%s\n' '{' '  "MetricsReportingEnabled": false,' '  "DefaultBrowserSettingEnabled": false' '}' \
+    > /etc/chromium/policies/managed/ade-computer.json
 }
 
 install_apps() { local t="$1" before f
-  # VS Code: its package would add Microsoft's apt repository; that is refused, so packages.txt stays the one apt list;
+  # VSCodium: its package would add Microsoft's apt repository; that is refused, so packages.txt stays the one apt list;
   # should it add one anyway, only the files it added are removed
-  echo 'code code/add-microsoft-repo boolean false' | debconf-set-selections
-  if ! have "vscode-$VSCODE_VERSION"; then
-    fetch "https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-deb-${NODE_ARCH}/stable" "$t/code.deb" "$(sha VSCODE)"
+  echo 'codium codium/add-microsoft-repo boolean false' | debconf-set-selections
+  if ! have "vscodium-$VSCODIUM_VERSION"; then
+    fetch "https://github.com/VSCodium/vscodium/releases/download/${VSCODIUM_VERSION}/codium_${VSCODIUM_VERSION}_${ARCH}.deb" "$t/codium.deb" "$(sha VSCODIUM)"
     before="$(ls /etc/apt/sources.list.d/vscode.* /etc/apt/trusted.gpg.d/microsoft.gpg /usr/share/keyrings/microsoft.gpg 2> /dev/null || true)"
-    apt_local "$t/code.deb"
+    apt_local "$t/codium.deb"
     for f in /etc/apt/sources.list.d/vscode.* /etc/apt/trusted.gpg.d/microsoft.gpg /usr/share/keyrings/microsoft.gpg; do
       [ -e "$f" ] || continue
       printf '%s\n' "$before" | grep -qxF "$f" || rm -f "$f"
     done
-    done_ "vscode-$VSCODE_VERSION"; fi
+    done_ "vscodium-$VSCODIUM_VERSION"; fi
   if ! have "dbeaver-$DBEAVER_VERSION"; then
     fetch "https://github.com/dbeaver/dbeaver/releases/download/${DBEAVER_VERSION}/dbeaver-ce-${DBEAVER_VERSION}-linux-${DBEAVER_ARCH}.deb" "$t/dbeaver.deb" "$(sha DBEAVER)"
     apt_local "$t/dbeaver.deb"; done_ "dbeaver-$DBEAVER_VERSION"; fi
@@ -241,10 +262,10 @@ install_apps() { local t="$1" before f
     fetch "https://github.com/better-ade/ade-terminal/releases/download/v${ADE_TERMINAL_VERSION}/Better.Terminal_${ADE_TERMINAL_VERSION}_${ARCH}.deb" "$t/ade-terminal.deb" "$(sha ADE_TERMINAL)"
     apt_local "$t/ade-terminal.deb"; done_ "ade-terminal-$ADE_TERMINAL_VERSION"; fi
   [ "$IMAGE" = 1 ] || return 0
-  # the image's own menu entries (and desktop launchers), in place of the packages' own; VS Code goes through the code
+  # the image's own menu entries (and desktop launchers), in place of the packages' own; VSCodium goes through the code
   # wrapper (its sandbox only where a user namespace can be made) and uses no keyring (there is none)
-  entry brave "Brave" "/usr/local/bin/brave %U" /opt/brave.com/brave/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"
-  entry code "Visual Studio Code" "/usr/local/bin/code --password-store=basic %F" vscode "Development;IDE;"
+  entry chromium "Chromium" "/usr/local/bin/chromium %U" /opt/chromium/product_logo_48.png "Network;WebBrowser;" "text/html;x-scheme-handler/http;x-scheme-handler/https;"
+  entry code "VSCodium" "/usr/local/bin/code --password-store=basic %F" vscodium "Development;IDE;"
   entry putty "PuTTY" "putty" putty "Network;RemoteAccess;"
   entry dbeaver "DBeaver Community" "/usr/share/dbeaver-ce/dbeaver" /usr/share/dbeaver-ce/dbeaver.png "Development;Database;"
   entry sqlitebrowser "DB Browser for SQLite" "sqlitebrowser %f" sqlitebrowser "Development;Database;"
@@ -257,19 +278,19 @@ install_apps() { local t="$1" before f
     "application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;"
   entry libreoffice-impress "LibreOffice Impress" "libreoffice --impress %U" libreoffice-impress "Office;Presentation;" \
     "application/vnd.oasis.opendocument.presentation;application/vnd.openxmlformats-officedocument.presentationml.presentation;"
-  hide /usr/share/applications/code.desktop; hide /usr/share/applications/com.microsoft.VSCode.desktop
+  hide /usr/share/applications/com.visualstudio.CodeOSS.desktop; hide /usr/share/applications/com.visualstudio.CodeOSS.UrlHandler.desktop
   hide /usr/share/applications/dbeaver-ce.desktop; hide "/usr/share/applications/Better Terminal.desktop"
   hide /usr/share/applications/putty.desktop; hide /usr/share/applications/sqlitebrowser.desktop
   hide /usr/share/applications/atril.desktop; hide /usr/share/applications/libreoffice-writer.desktop
   hide /usr/share/applications/libreoffice-calc.desktop; hide /usr/share/applications/libreoffice-impress.desktop
   # Impress pulls in Draw; neither Draw nor LibreOffice's Start Center is offered in the menu
   hide /usr/share/applications/libreoffice-draw.desktop; hide /usr/share/applications/libreoffice-startcenter.desktop
-  # links open in Brave: XFCE's helper and sensible-browser go through x-www-browser; xdg-mime reads mimeapps.list.
+  # links open in Chromium: XFCE's helper and sensible-browser go through x-www-browser; xdg-mime reads mimeapps.list.
   # A PDF opens in Atril; the OpenDocument and Microsoft Office documents in the matching LibreOffice app.
-  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/brave 200
+  update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/chromium 200
   install -d /etc/xdg
-  printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=ade-computer-brave.desktop' \
-    'x-scheme-handler/https=ade-computer-brave.desktop' 'text/html=ade-computer-brave.desktop' \
+  printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=ade-computer-chromium.desktop' \
+    'x-scheme-handler/https=ade-computer-chromium.desktop' 'text/html=ade-computer-chromium.desktop' \
     'application/pdf=ade-computer-atril.desktop' \
     'application/vnd.oasis.opendocument.text=ade-computer-libreoffice-writer.desktop' \
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document=ade-computer-libreoffice-writer.desktop' \
@@ -327,6 +348,7 @@ case "${1:-}" in
   --tools) install_tools ;;
   --desktop) install_desktop ;;
   --all) install_desktop; install_tools ;;
-  *) echo "usage: install.sh --tools | --desktop | --all" >&2; exit 2 ;;
+  --claude) . "$here/versions.env"; t=/var/cache/ade-computer-claude; rm -rf "$t"; install -d -m 700 "$t"; trap 'rm -rf "$t"' EXIT; install_claude "$t" ;;
+  *) echo "usage: install.sh --tools | --desktop | --all | --claude" >&2; exit 2 ;;
 esac
 say "done ($1)"

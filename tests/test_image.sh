@@ -5,7 +5,8 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret
-  image_has_gemini image_ade_current no_keys_in_image image_browser_default image_schedules"
+  image_has_gemini image_ade_current no_keys_in_image image_browser_default image_schedules
+  image_open_only image_agents_browser image_launchers_move image_claude_first_start"
 if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
   for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
@@ -41,6 +42,10 @@ health_is() { local i=0; while [ "$i" -lt "$3" ]; do
 stopped_within() { local i=0; while [ "$i" -lt "$2" ]; do
     [ "$(docker inspect -f '{{.State.Running}}' "$1" 2> /dev/null)" = false ] && return 0; sleep 1; i=$((i + 1)); done
   return 1; }
+# claude_here <name> <seconds>: the started computer's one download of Claude Code is done
+claude_here() { local i=0; while [ "$i" -lt "$2" ]; do
+    docker exec "$1" test -x /usr/local/bin/claude 2> /dev/null && return 0; sleep 1; i=$((i + 1)); done
+  return 1; }
 port_of() { docker port "$1" 6080/tcp | head -1; }
 # no_part_logs <container>: its /tmp/ade-computer holds no part's log (nothing of the desktop started)
 no_part_logs() { ! docker cp "$1:/tmp/ade-computer" - 2> /dev/null | tar -tf - 2> /dev/null | grep -q '\.log$'; }
@@ -66,7 +71,7 @@ echo "built in $(( $(date +%s) - t0 ))s; $(docker image inspect -f '{{.Size}}' "
 
 # the tool checks of AC2, as one shell snippet for a login shell of ade (the image, and install.sh --tools alone)
 TOOL_CHECKS='echo "user $(id -un) $(id -u)"
-  for t in ade claude gemini git python3 node bun tmux gitleaks gh chromium bat pdftotext pdftoppm chafa; do
+  for t in ade gemini git python3 node bun tmux gitleaks gh chromium bat pdftotext pdftoppm chafa; do
     command -v "$t" > /dev/null && echo "has $t" || echo "missing $t"; done
   ade help > /dev/null 2>&1 && echo "ade runs"
   echo "claude $(claude --version 2>&1 | head -1)"; echo "node $(node --version)"; echo "bun $(bun --version)"
@@ -88,7 +93,6 @@ tools_ok() { local out="$1" t
   else printf '%s\n' "$out" | grep -q "^user ade $2\$" || fail "the shell does not run as ade ($2)"; fi
   t="$(printf '%s\n' "$out" | sed -n 's/^missing //p' | tr '\n' ' ')"; [ -z "$t" ] || fail "not on PATH: $t"
   printf '%s\n' "$out" | grep -q '^ade runs$' || fail "ade does not run"
-  printf '%s\n' "$out" | grep -q "^claude $(pin CLAUDE_VERSION)" || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude')"
   printf '%s\n' "$out" | grep -q "^node v$(pin NODE_VERSION)\$" || fail "node is not $(pin NODE_VERSION)"
   printf '%s\n' "$out" | grep -q "^bun $(pin BUN_VERSION)\$" || fail "bun is not $(pin BUN_VERSION)"
   printf '%s\n' "$out" | grep -q "^gitleaks $(pin GITLEAKS_VERSION)" || fail "gitleaks is not $(pin GITLEAKS_VERSION)"
@@ -107,6 +111,7 @@ image_tools() { T=image_tools; local out f0="$FAILS"
     case \":\$PATH:\" in *:/home/ade/go/bin:*) echo go-bin-on-path ;; esac; test -e /tmp/node-compile-cache && echo leftover-cache
     test -f /etc/ade-computer-image && echo container-marker" 2>&1)"
   tools_ok "$out" 1000
+  printf '%s\n' "$out" | grep -Eq '^claude [0-9]' && fail "Claude Code is in the image: $(printf '%s\n' "$out" | grep '^claude')"
   printf '%s\n' "$out" | grep -q '^java-home openjdk ' || fail "JAVA_HOME has no java"
   printf '%s\n' "$out" | grep -qx 'go-bin-on-path' || fail "what go install makes (~/go/bin) is not on PATH"
   # ade's daily `claude update` and Claude Code's own updater are both off, so the pin holds; nothing of the build stays
@@ -134,17 +139,24 @@ install_script_alone() { T=install_script_alone; local f0="$FAILS" out base c="a
     id ubuntu > /dev/null 2>&1 && echo "ubuntu kept"
     test -e /etc/sudoers.d/ade && echo "sudo given to the existing ade"
     test -e /etc/apt/sources.list.d/vscode.list || echo "the vscode source was removed"
-    for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image /etc/gemini-cli/settings.json; do
+    for f in /etc/profile.d/ade-computer.sh /usr/local/bin/chromium /usr/local/bin/code /etc/ade-computer-image /etc/gemini-cli/settings.json \
+      /usr/local/share/ade-computer/third-party.txt /etc/chromium/policies/managed/ade-computer.json; do
       test -e "$f" && echo "image-only $f"; done
     ls /usr/share/applications/ade-computer-* > /dev/null 2>&1 && echo "image-only menu entries"
-    for f in code com.microsoft.VSCode dbeaver-ce putty sqlitebrowser atril libreoffice-writer libreoffice-startcenter; do
+    for f in com.visualstudio.CodeOSS dbeaver-ce putty sqlitebrowser atril libreoffice-writer libreoffice-startcenter; do
       grep -q "^NoDisplay=true" "/usr/share/applications/$f.desktop" 2> /dev/null && echo "menu entries hidden ($f)"; done
     ls /var/lib/apt/lists | grep -q _Packages || echo "apt lists removed"
     chromium() { for c in /opt/ms-playwright/chromium-*/chrome-linux*/chrome; do "$c" --no-sandbox "$@"; return; done; }
-    runuser -u ade -- bash -lc "$(declare -f chromium); $1"' _ "$TOOL_CHECKS" 2>&1)"
+    runuser -u ade -- bash -lc "$(declare -f chromium); $1"
+    # a Chromium that is not this script'"'"'s is refused, never replaced
+    rm -f /opt/chromium/.ade-computer /var/lib/ade-computer/installed/chromium-*; echo mine > /opt/chromium/mine
+    bash /src/install.sh --tools > /tmp/3.log 2>&1 && echo "chromium taken over"
+    grep -q "/opt/chromium is already there and is not from this script" /tmp/3.log && [ -e /opt/chromium/mine ] && echo "chromium kept"' _ "$TOOL_CHECKS" 2>&1)"
   printf '%s\n' "$out" | grep -q 'run failed' && { fail "$(printf '%s\n' "$out" | tail -12)"; return; }
   tools_ok "$out" any
-  printf '%s\n' "$out" | grep -Eq '^again: 1[3-6]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -q "^claude $(pin CLAUDE_VERSION)" || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude')"
+  printf '%s\n' "$out" | grep -Eq '^again: 1[3-8]$' || fail "a second run, with no network, does not skip what is installed: $(printf '%s\n' "$out" | grep '^again')"
+  printf '%s\n' "$out" | grep -qx 'chromium kept' || fail "somebody else's /opt/chromium is not kept: $(printf '%s\n' "$out" | tail -2)"
   printf '%s\n' "$out" | grep -q '^ubuntu kept$' || fail "install.sh removed the machine's user ubuntu"
   printf '%s\n' "$out" | grep -q '^desktop ' && fail "--tools installed the desktop: $(printf '%s\n' "$out" | grep '^desktop ' | tr '\n' ' ')"
   printf '%s\n' "$out" | grep -Eq '^(sudo given|the vscode source|image-only|menu entries hidden|apt lists removed)' &&
@@ -280,6 +292,8 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
   [ "$(docker image inspect -f '{{.Config.User}}' "$IMG")" = ade ] || fail "the image's user is not ade"
   docker image inspect -f '{{json .Config.Volumes}}' "$IMG" | grep -q '"/home/ade"' || fail "/home/ade is not a volume"
   [ "$(docker exec "$d" id -u)" = 1000 ] && [ "$(docker exec "$d" id -un)" = ade ] || fail "docker exec does not run as ade (1000)"
+  # Claude Code's download is root's (install.sh --claude, through sudo), once; after it every process is ade's
+  claude_here "$d" 300 || fail "Claude Code did not arrive: $(docker exec "$d" tail -3 /tmp/ade-computer/claude.log 2>&1)"; sleep 3
   bad="$(docker exec "$d" ps -eo uid=,comm= | awk '$1 != 1000')"; [ -z "$bad" ] || fail "processes not of ade: $bad"
   bad="$(docker top "$d" -eo pid,uid 2>&1)" || fail "docker top failed: $bad"
   [ "$(printf '%s\n' "$bad" | awk 'NR > 1 && $2 != 1000' | wc -l | tr -d ' ')" = 0 ] || fail "docker top shows a process that is not uid 1000: $bad"
@@ -294,7 +308,7 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
   [ "$FAILS" = "$f0" ] && pass; }
 
 # app_process <app>: what pgrep -f finds while that app runs (a function: bash 3.2 cannot parse a case in $(...))
-app_process() { case "$1" in code) echo /usr/share/code/code ;; brave) echo /opt/brave.com/brave/brave ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
+app_process() { case "$1" in code) echo /usr/share/codium/codium ;; chromium) echo /opt/chromium/chrome ;; dbeaver) echo dbeaver ;; start-here) echo ade-computer-start-here ;; *) echo "$1" ;; esac; }
 image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-test-desk2-$S" out app f
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
     code --version 2>&1 | head -1 | sed "s/^/code /"
@@ -326,11 +340,11 @@ image_desktop_apps() { T=image_desktop_apps; local f0="$FAILS" d="ade-computer-t
     for f in /usr/share/applications/ade-computer-*.desktop; do
       desktop-file-validate "$f" > /dev/null 2>&1 && echo "valid ${f##*/}" || echo "invalid ${f##*/}: $(desktop-file-validate "$f" 2>&1 | head -2)"; done
   ' 2>&1)"
-  printf '%s\n' "$out" | grep -q "^code $(pin VSCODE_VERSION)\$" || fail "VS Code is not $(pin VSCODE_VERSION): $(printf '%s\n' "$out" | grep '^code')"
+  printf '%s\n' "$out" | grep -q "^code $(pin VSCODIUM_VERSION)\$" || fail "VSCodium is not $(pin VSCODIUM_VERSION): $(printf '%s\n' "$out" | grep '^code')"
   # Electron's own sandbox needs namespaces that Docker's default seccomp refuses on a Linux kernel (CI's runner; Docker
   # Desktop's VM lets them through): the menu entry and `code` typed in a terminal go through one wrapper, which drops
   # the sandbox only where a user namespace cannot be made (checked on the running process below)
-  printf '%s\n' "$out" | grep -qx 'code-exec /usr/local/bin/code --password-store=basic %F' || fail "VS Code's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^code-exec')"
+  printf '%s\n' "$out" | grep -qx 'code-exec /usr/local/bin/code --password-store=basic %F' || fail "VSCodium's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^code-exec')"
   printf '%s\n' "$out" | grep -qx 'code-path /usr/local/bin/code' || fail "code typed in a terminal is not the wrapper: $(printf '%s\n' "$out" | grep '^code-path')"
   printf '%s\n' "$out" | grep -q '^start-here-exec xfce4-terminal .*--command=/usr/local/bin/ade-computer-start-here$' || fail "no Start here launcher running ade setup"
   docker run --rm --entrypoint grep "$IMG" -qx 'ade setup' /usr/local/bin/ade-computer-start-here || fail "Start here does not run ade setup"
@@ -377,25 +391,26 @@ application/vnd.openxmlformats-officedocument.presentationml.presentation libreo
 EOF
   printf '%s\n' "$out" | grep -q '^invalid' && fail "a .desktop file is not valid: $(printf '%s\n' "$out" | grep '^invalid')"
   [ "$(printf '%s\n' "$out" | grep -c '^valid ade-computer-')" -ge 5 ] || fail "fewer menu entries than the graphical apps"
+  claude_here "$d" 300 || fail "Claude Code did not arrive, and Start here waits for it"
   # on the running desktop: the launchers are on the Desktop and each graphical app starts as ade from its launcher
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave better-terminal; do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here chromium better-terminal; do
     f="/home/ade/Desktop/ade-computer-$app.desktop"
     docker exec "$d" test -x "$f" || { fail "no desktop launcher $f"; continue; }
     docker exec -d "$d" sh -c "exec \$(sed -n 's/^Exec=//p' '$f' | sed 's/ %[A-Za-z]//g') > /tmp/ade-computer/app-$app.log 2>&1"
   done
   sleep 25
-  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here brave better-terminal; do
+  for app in code xfce4-terminal putty dbeaver sqlitebrowser start-here chromium better-terminal; do
     docker exec "$d" pgrep -u ade -f "$(app_process "$app")" > /dev/null ||
       fail "$app did not start on the desktop: $(docker exec "$d" tail -3 "/tmp/ade-computer/app-$app.log" 2> /dev/null)"
   done
   docker exec "$d" pgrep -u ade -fx 'bash /usr/local/bin/ade setup|/bin/bash /usr/local/bin/ade setup' > /dev/null || fail "Start here is not running ade setup"
-  # VS Code's and Brave's sandbox: dropped exactly when this computer cannot make a user namespace
+  # VSCodium's and Chromium's sandbox: dropped exactly when this computer cannot make a user namespace
   if docker exec "$d" unshare -U true 2> /dev/null; then
-    docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null && fail "VS Code runs without its sandbox where a user namespace works"
-    docker exec "$d" pgrep -u ade -f '/opt/brave.com/brave/brave .*--no-sandbox' > /dev/null && fail "Brave runs without its sandbox where a user namespace works"
+    docker exec "$d" pgrep -u ade -f '/usr/share/codium/codium .*--no-sandbox' > /dev/null && fail "VSCodium runs without its sandbox where a user namespace works"
+    docker exec "$d" pgrep -u ade -f '/opt/chromium/chrome .*--no-sandbox' > /dev/null && fail "Chromium runs without its sandbox where a user namespace works"
   else
-    docker exec "$d" pgrep -u ade -f '/usr/share/code/code .*--no-sandbox' > /dev/null || fail "VS Code runs with a sandbox that cannot work here"
-    docker exec "$d" pgrep -u ade -f '/opt/brave.com/brave/brave .*--no-sandbox' > /dev/null || fail "Brave runs with a sandbox that cannot work here"
+    docker exec "$d" pgrep -u ade -f '/usr/share/codium/codium .*--no-sandbox' > /dev/null || fail "VSCodium runs with a sandbox that cannot work here"
+    docker exec "$d" pgrep -u ade -f '/opt/chromium/chrome .*--no-sandbox' > /dev/null || fail "Chromium runs with a sandbox that cannot work here"
   fi
   health_is "$d" healthy 30 || fail "the desktop is not healthy with the apps open"
   [ "$FAILS" = "$f0" ] && pass; }
@@ -479,14 +494,12 @@ print("settings", g.get("enableAutoUpdate"), g.get("enableAutoUpdateNotification
   printf '%s\n' "$out" | grep -q '^extra ' && fail "files outside the pinned tarball are installed: $(printf '%s\n' "$out" | grep '^extra ' | head -5 | tr '\n' ' ')"
   [ "$FAILS" = "$f0" ] && pass; }
 
-# PC6: ade, Claude Code and the ADE terminal report PC6's pins themselves (the ADE terminal on every architecture, PC12)
+# PC6: ade and the ADE terminal report PC6's pins themselves (the ADE terminal on every architecture, PC12)
 image_ade_current() { T=image_ade_current; local f0="$FAILS" out
   out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
     echo "arch $(dpkg --print-architecture)"; ade version 2>&1 | sed "s/^/ade-says /"
-    claude --version 2>&1 | sed "s/^/claude-says /"
     dpkg-query -W -f "terminal-says \${Version}\n" better-terminal 2> /dev/null' 2>&1)"
   printf '%s\n' "$out" | grep -qx "ade-says ade $(pin ADE_CLI_VERSION)" || fail "ade is not $(pin ADE_CLI_VERSION): $(printf '%s\n' "$out" | grep '^ade-says')"
-  printf '%s\n' "$out" | grep -q "^claude-says $(pin CLAUDE_VERSION) " || fail "claude is not $(pin CLAUDE_VERSION): $(printf '%s\n' "$out" | grep '^claude-says')"
   printf '%s\n' "$out" | grep -qx "terminal-says $(pin ADE_TERMINAL_VERSION)" ||
     fail "the ADE terminal on $(printf '%s\n' "$out" | sed -n 's/^arch //p') is not $(pin ADE_TERMINAL_VERSION): $(printf '%s\n' "$out" | grep '^terminal-says')"
   [ "$FAILS" = "$f0" ] && pass; }
@@ -529,32 +542,33 @@ print("keys", " ".join(sorted(keys(json.load(open(sys.argv[1]))))))' 2>&1)"
     fail "the Gemini CLI's files: $(tail -5 "$TMP/gl" | cut -c1-200)"
   [ "$FAILS" = "$f0" ] && pass; }
 
-image_browser_default() { T=image_browser_default; local f0="$FAILS" out m
-  # PC7: Brave at its pin, its menu entry valid and running the wrapper; links (http, https, a web page) open in it;
-  # its usage pings off; nothing that would update it (no apt repository, no cron job)
+image_browser_default() { T=image_browser_default; local f0="$FAILS" out m v
+  # PC7, PC18: the open Chromium at its pin, its menu entry valid and running the wrapper; links (http, https, a web
+  # page) open in it; nothing that would update a browser or VSCodium (no apt repository, no cron job)
+  v="$(pin CHROMIUM_VERSION)"; v="${v%-*}"
   out="$(docker run --rm --entrypoint /bin/bash "$IMG" -lc '
-    f=/usr/share/applications/ade-computer-brave.desktop
+    f=/usr/share/applications/ade-computer-chromium.desktop
     desktop-file-validate "$f" > /dev/null 2>&1 && echo valid
     sed -n "s/^Exec=/exec /p" "$f"
-    brave --version 2>&1 | head -1 | sed "s/^/version /"
-    readlink -f "$(command -v brave)" | sed "s/^/path /"
+    chromium --version 2>&1 | head -1 | sed "s/^/version /; s/ *\$//"
+    readlink -f "$(command -v chromium)" | sed "s/^/path /"
     for m in x-scheme-handler/http x-scheme-handler/https text/html; do echo "default $m $(xdg-mime query default "$m")"; done
     echo "x-www-browser $(readlink -f /etc/alternatives/x-www-browser)"
-    python3 -c "import json; [print(\"policy\", k, json.dumps(v)) for k, v in json.load(open(\"/etc/brave/policies/managed/ade-computer.json\")).items()]"
-    ls /etc/apt/sources.list.d /etc/cron.daily 2> /dev/null | grep -i brave | sed "s/^/updater /"
-    ade-computer-apps | grep "^Brave: "' 2>&1)"
-  printf '%s\n' "$out" | grep -qx valid || fail "Brave's menu entry is missing or not valid: $(printf '%s\n' "$out" | head -3)"
-  printf '%s\n' "$out" | grep -qx 'exec /usr/local/bin/brave %U' || fail "Brave's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^exec')"
-  printf '%s\n' "$out" | grep -q "^version Brave Browser [0-9.]*$(pin BRAVE_VERSION | sed 's/\./\\./g')" || fail "brave is not $(pin BRAVE_VERSION): $(printf '%s\n' "$out" | grep '^version')"
-  printf '%s\n' "$out" | grep -qx 'path /usr/local/bin/brave' || fail "brave typed in a terminal is not the wrapper: $(printf '%s\n' "$out" | grep '^path')"
+    python3 -c "import json; [print(\"policy\", k, json.dumps(v)) for k, v in json.load(open(\"/etc/chromium/policies/managed/ade-computer.json\")).items()]"
+    ls /etc/apt/sources.list.d /etc/cron.daily 2> /dev/null | grep -iE "brave|chrom|microsoft|vscod" | sed "s/^/updater /"
+    ade-computer-apps | grep "^Chromium: "' 2>&1)"
+  printf '%s\n' "$out" | grep -qx valid || fail "Chromium's menu entry is missing or not valid: $(printf '%s\n' "$out" | head -3)"
+  printf '%s\n' "$out" | grep -qx 'exec /usr/local/bin/chromium %U' || fail "Chromium's launcher is not the wrapper: $(printf '%s\n' "$out" | grep '^exec')"
+  printf '%s\n' "$out" | grep -qxF "version Chromium $v" || fail "chromium is not $v: $(printf '%s\n' "$out" | grep '^version')"
+  printf '%s\n' "$out" | grep -qx 'path /usr/local/bin/chromium' || fail "chromium typed in a terminal is not the wrapper: $(printf '%s\n' "$out" | grep '^path')"
   for m in x-scheme-handler/http x-scheme-handler/https text/html; do
-    printf '%s\n' "$out" | grep -qx "default $m ade-computer-brave.desktop" ||
-      fail "links of $m do not open in Brave: $(printf '%s\n' "$out" | grep "^default $m")"; done
-  printf '%s\n' "$out" | grep -qx 'x-www-browser /usr/local/bin/brave' || fail "x-www-browser is not the wrapper: $(printf '%s\n' "$out" | grep '^x-www-browser')"
-  for m in BraveP3AEnabled BraveStatsPingEnabled BraveWebDiscoveryEnabled MetricsReportingEnabled DefaultBrowserSettingEnabled; do
-    printf '%s\n' "$out" | grep -qx "policy $m false" || fail "Brave's policy $m is not false"; done
-  printf '%s\n' "$out" | grep -q '^updater ' && fail "something would update Brave: $(printf '%s\n' "$out" | grep '^updater ')"
-  printf '%s\n' "$out" | grep -qxF "Brave: installed (brave $(pin BRAVE_VERSION))" || fail "ade-computer-apps does not list Brave: $(printf '%s\n' "$out" | grep '^Brave')"
+    printf '%s\n' "$out" | grep -qx "default $m ade-computer-chromium.desktop" ||
+      fail "links of $m do not open in Chromium: $(printf '%s\n' "$out" | grep "^default $m")"; done
+  printf '%s\n' "$out" | grep -qx 'x-www-browser /usr/local/bin/chromium' || fail "x-www-browser is not the wrapper: $(printf '%s\n' "$out" | grep '^x-www-browser')"
+  for m in MetricsReportingEnabled DefaultBrowserSettingEnabled; do
+    printf '%s\n' "$out" | grep -qx "policy $m false" || fail "Chromium's policy $m is not false"; done
+  printf '%s\n' "$out" | grep -q '^updater ' && fail "something would update an app: $(printf '%s\n' "$out" | grep '^updater ')"
+  printf '%s\n' "$out" | grep -qxF "Chromium: installed (chromium $v)" || fail "ade-computer-apps does not list Chromium: $(printf '%s\n' "$out" | grep '^Chromium')"
   [ "$FAILS" = "$f0" ] && pass; }
 
 # CT1: the computer starts the recorded schedule of each hub by itself, as ade, in its home's time zone setting, and again
@@ -563,6 +577,7 @@ image_browser_default() { T=image_browser_default; local f0="$FAILS" out m
 image_schedules() { T=image_schedules; local f0="$FAILS" d="ade-computer-test-sched-$S" i t0
   run_desk "$d" "ade-computer-test-sched-$S-home" $(with_pw_file) -e TZ=Asia/Tokyo || { fail "the computer did not start"; return; }
   health_is "$d" healthy 120 || fail "not healthy: $(docker logs "$d" 2>&1 | tail -3)"
+  claude_here "$d" 300 || fail "Claude Code did not arrive, and the schedules wait for it: $(docker exec "$d" tail -3 /tmp/ade-computer/claude.log 2>&1)"
   docker exec -i "$d" bash -s <<'IN' || fail "the fake hub was not made"
 mkdir -p ~/Project/hub/bin ~/.agent-hub/hub/schedule && cat > ~/Project/hub/bin/schedule <<'HUB'
 #!/bin/bash
@@ -591,6 +606,97 @@ IN
   [ "$(docker exec -e TZ=Asia/Calcutta "$d" date +%Z)" = IST ] || fail "an old zone name is silently UTC"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC18: nothing in the image that its licence doesn't let us publish (Claude Code, VS Code, Brave, Google Chrome and its
+# Widevine), and third-party.txt is in it: every file it points to is there
+image_open_only() { T=image_open_only; local f0="$FAILS" out
+  out="$(docker run --rm --network none --user 0 --entrypoint /bin/bash "$IMG" -c '
+    for d in /usr/share/code /opt/brave.com /opt/google /opt/claude /usr/local/bin/claude /usr/local/bin/brave; do [ -e "$d" ] && echo "closed $d"; done
+    find / -xdev \( -iname "*widevine*" -o -path "*/downloads.claude.ai*" \) -not -path "/proc/*" 2> /dev/null | sed "s/^/closed /"
+    dpkg-query -W -f "\${Package}\n" | grep -E "^(code|code-insiders|brave.*|google-chrome.*|microsoft-edge.*)$" | sed "s/^/closed package /"
+    grep -rliE "packages.microsoft.com|brave.com|dl.google.com" /etc/apt 2> /dev/null | sed "s/^/closed source /"
+    find /opt/ms-playwright \( -type f -o -type l \) -name "chrome*" 2> /dev/null | while IFS= read -r p; do
+      case "$(readlink -f "$p")" in /opt/chromium|/opt/chromium/*) ;; *) echo "closed browser $p" ;; esac; done
+    . /usr/local/lib/ade-computer/versions.env
+    f=/usr/local/share/ade-computer/third-party.txt; [ -s "$f" ] && echo "has notices"
+    while IFS= read -r l; do
+      case "$l" in *"/opt/go-"*) v="$GO_VERSION" ;; *"/opt/rust-"*) v="$RUST_VERSION" ;; *) v="" ;; esac
+      for p in $l; do case "$p" in
+        /usr/share/doc/*) ;;
+        /opt/*|/usr/*) p="${p//<version>/$v}"; while :; do case "$p" in *[\;,.\)]) p="${p%?}" ;; *) break ;; esac; done; [ -e "$p" ] && echo "notice $p" || echo "lost $p" ;; esac; done
+    done < "$f"' 2>&1)"
+  printf '%s\n' "$out" | grep -q '^closed ' && fail "not ours to publish: $(printf '%s\n' "$out" | grep '^closed ' | head -5 | tr '\n' ';')"
+  printf '%s\n' "$out" | grep -qx 'has notices' || fail "the image has no third-party.txt: $(printf '%s\n' "$out" | tail -3)"
+  printf '%s\n' "$out" | grep -q '^lost ' && fail "third-party.txt points to what is not there: $(printf '%s\n' "$out" | grep '^lost ' | tr '\n' ';')"
+  [ "$(printf '%s\n' "$out" | grep -c '^notice ')" -ge 9 ] || fail "third-party.txt names fewer than 9 files: $(printf '%s\n' "$out" | grep '^notice ' | tr '\n' ';')"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: the agents' browser is that same Chromium: the pinned Playwright MCP drives a page with it, and ade shot url
+# photographs one, with no network and nothing configured
+image_agents_browser() { T=image_agents_browser; local f0="$FAILS" out c
+  out="$(docker run --rm --network none --entrypoint /bin/bash "$IMG" -lc '
+    mkdir -p /tmp/w/site && cd /tmp/w && git init -q . && echo "<title>ade-page</title><button>press</button>" > site/index.html
+    (cd site && exec python3 -m http.server 8099 --bind 127.0.0.1 > /dev/null 2>&1) &
+    i=0; until curl -fs -o /dev/null http://127.0.0.1:8099/ || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 0.5; done
+    timeout 120 python3 -c "$1" http://127.0.0.1:8099/ --browser=chromium --headless --isolated 2>&1
+    timeout 120 ade shot url http://127.0.0.1:8099/ --name page > shot.log 2>&1 || { echo "shot failed"; tail -3 shot.log; }
+    find .ade/evidence -name "*-page.png" -size +1k | head -1 | xargs -r head -c 4 | tail -c 3 | sed "s/^/shot /"; echo
+    for d in /opt/ms-playwright/chromium*; do find "$d/" -maxdepth 2 -type l -exec readlink -f {} \; ; readlink -f "$d"; done | grep -m1 "^/opt/chromium" | sed "s/^/same /"' \
+    _ "$(cat tests/mcp_client.py)" 2>&1)"
+  for c in browser_navigate browser_snapshot browser_click browser_evaluate browser_take_screenshot; do
+    printf '%s\n' "$out" | grep -q "^$c ok " || fail "$c does not work: $(printf '%s\n' "$out" | grep -v ' ok ' | head -3 | cut -c1-300)"; done
+  printf '%s\n' "$out" | grep -q '^browser_evaluate ok .*ade-page' || fail "the page's title is not read"
+  printf '%s\n' "$out" | grep -qx 'shot PNG' || fail "ade shot url makes no picture: $(printf '%s\n' "$out" | tail -4 | cut -c1-300)"
+  printf '%s\n' "$out" | grep -q '^same /opt/chromium' || fail "Playwright's Chromium is not the desktop's"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: a home from before 0.1.9: Brave's launcher goes, VS Code's becomes VSCodium's, Chromium's arrives; one the owner
+# removed stays removed
+image_launchers_move() { T=image_launchers_move; local f0="$FAILS" d="ade-computer-test-old-$S" v="ade-computer-test-old-$S-home" k
+  VOLS="$VOLS $v"
+  docker run --rm -v "$v:/home/ade" --entrypoint /bin/bash "$IMG" -c 'mkdir -p ~/Desktop ~/.config && cd ~/Desktop || exit 1
+    printf "[Desktop Entry]\nType=Application\nName=Brave\nExec=/usr/local/bin/brave %%U\n" > ade-computer-brave.desktop
+    printf "[Desktop Entry]\nType=Application\nName=Visual Studio Code\nExec=/usr/local/bin/code %%F\n" > ade-computer-code.desktop
+    chmod 755 ./*.desktop; printf "ade-computer-%s.desktop\n" brave code putty > ~/.config/ade-computer-launchers' || { fail "the old home was not made"; return; }
+  # shellcheck disable=SC2046
+  run_desk "$d" "$v" $(with_pw_file) || { fail "the computer did not start"; return; }
+  health_is "$d" healthy 120 || fail "not healthy on an old home: $(docker logs "$d" 2>&1 | tail -3)"
+  k="$(docker exec "$d" sh -c 'cd ~/Desktop && ls && sed -n "s/^Name=/code-is /p" ade-computer-code.desktop && test -x ade-computer-code.desktop && echo code-runs')"
+  printf '%s\n' "$k" | grep -q brave && fail "Brave's launcher is still there"
+  printf '%s\n' "$k" | grep -qx 'code-is VSCodium' && printf '%s\n' "$k" | grep -qx code-runs || fail "VS Code's launcher did not become VSCodium's: $(printf '%s\n' "$k" | grep '^code')"
+  printf '%s\n' "$k" | grep -qx ade-computer-chromium.desktop || fail "Chromium's launcher did not arrive"
+  printf '%s\n' "$k" | grep -qx ade-computer-putty.desktop && fail "a launcher the owner had removed came back"
+  docker exec "$d" rm -f /home/ade/Desktop/ade-computer-code.desktop; docker restart -t 10 "$d" > /dev/null; health_is "$d" healthy 120 || fail "not healthy after a restart"
+  docker exec "$d" test -e /home/ade/Desktop/ade-computer-code.desktop && fail "the removed VSCodium launcher came back"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC18: Claude Code comes when a computer first starts: at its pin, root's, once; without internet the desktop is there
+# all the same, and it keeps trying
+image_claude_first_start() { T=image_claude_first_start; local f0="$FAILS" d="ade-computer-test-desk2-$S" n="ade-computer-test-off-$S" v i at
+  claude_here "$d" 300 || { fail "Claude Code did not arrive: $(docker exec "$d" tail -3 /tmp/ade-computer/claude.log 2>&1)"; return; }
+  v="$(docker exec "$d" bash -lc 'claude --version' 2>&1 | head -1)"
+  case "$v" in "$(pin CLAUDE_VERSION) "*) ;; *) fail "claude is not $(pin CLAUDE_VERSION): $v" ;; esac
+  [ "$(docker exec "$d" stat -Lc '%U %a' /usr/local/bin/claude)" = 'root 755' ] || fail "ade could change claude: $(docker exec "$d" stat -Lc '%U %a' /usr/local/bin/claude)"
+  at="$(docker exec "$d" stat -Lc %Z /usr/local/bin/claude)"; docker exec "$d" rm -f /tmp/ade-computer/claude.log
+  docker restart -t 10 "$d" > /dev/null; health_is "$d" healthy 120 || fail "not healthy after a restart"; sleep 3
+  [ "$(docker exec "$d" stat -Lc %Z /usr/local/bin/claude)" = "$at" ] || fail "a restart downloads Claude Code again"
+  docker exec "$d" pgrep -f 'install.sh --claude' > /dev/null && fail "a restart starts the download again"
+  docker exec "$d" test -s /tmp/ade-computer/claude.log && fail "a restart starts the download again: $(docker exec "$d" tail -2 /tmp/ade-computer/claude.log)"
+  CTRS="$CTRS $n"
+  # shellcheck disable=SC2046
+  docker run -d --name "$n" --network none --health-interval 2s $(with_pw_file) "$IMG" > /dev/null || { fail "the computer without internet did not start"; return; }
+  health_is "$n" healthy 120 || fail "without internet the desktop is not healthy: $(docker logs "$n" 2>&1 | tail -3)"
+  i=0; until [ "$(docker exec "$n" grep -c 'cannot download https' /tmp/ade-computer/claude.log 2> /dev/null || echo 0)" -ge 2 ] || [ "$i" -ge 90 ]; do i=$((i + 1)); sleep 1; done
+  [ "$i" -lt 90 ] || fail "without internet it does not try again: $(docker exec "$n" tail -3 /tmp/ade-computer/claude.log 2>&1)"
+  docker exec "$n" test -e /usr/local/bin/claude && fail "something is at /usr/local/bin/claude without a download"
+  docker exec "$n" grep -q 'does not match its pinned' /tmp/ade-computer/claude.log && fail "no internet is reported as a wrong sha256"
+  # a hub's schedule waits for Claude Code (its chat would give up for good without it), and starts once it is there
+  docker exec "$n" pgrep -f ade-computer-schedules > /dev/null && fail "the hubs' schedules run before Claude Code is there"
+  docker exec --user 0 "$n" sh -c 'printf "#!/bin/sh\n" > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude'
+  i=0; until docker exec "$n" pgrep -xf '/bin/bash /usr/local/bin/ade-computer-schedules' > /dev/null || [ "$i" -ge 15 ]; do i=$((i + 1)); sleep 1; done
+  [ "$i" -lt 15 ] || fail "the hubs' schedules do not start once Claude Code is there"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret
 image_has_gemini; image_ade_current; no_keys_in_image; image_browser_default; image_schedules
+image_open_only; image_agents_browser; image_launchers_move; image_claude_first_start
 [ "$FAILS" = 0 ] && echo ok

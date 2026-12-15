@@ -2,40 +2,78 @@ name: release
 on:
   push: { branches: [main], paths: [VERSION] }
   workflow_dispatch:
-permissions: { contents: write }
+permissions: { contents: read }
+concurrency: { group: release, cancel-in-progress: false }
+# ready, then image (both architectures), then release (the tag), then publish. Nothing is tagged before both images
+# passed the image tests and the secret scan, and what is published is those very images.
 jobs:
-  release:
-    uses: better-ade/.github/.github/workflows/release.yml@v1
-    # the image outgrew a stock runner's disk: setup frees it before the image tests
-    with:
-      command: "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh"
-      runs-on: ubuntu-24.04
-      setup: "sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /"
-  # the image, for the version the owner released: only on main, only when the tag vVERSION is this very commit (the
-  # release job above made it, or a rerun of the same commit), for both architectures
-  publish:
-    needs: release
+  # only on main, only for a version that has no tag yet or whose tag is this very commit (a rerun), and only when the
+  # owner's Docker Hub secrets are there: without them the release would name an image nobody can pull
+  ready:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { fetch-depth: 0, persist-credentials: false }
+      - id: v
+        run: |
+          V=$(tr -d ' \n' < VERSION)
+          at="$(git rev-list -n 1 "v$V" 2> /dev/null || true)"
+          if [ -z "$at" ] || [ "$at" = "$GITHUB_SHA" ]; then echo "version=$V" >> "$GITHUB_OUTPUT"
+          else echo "::notice::v$V is already released, from another commit; nothing to do"; fi
+      - if: steps.v.outputs.version != ''
+        env: { HAVE: "${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}" }
+        run: |
+          [ "$HAVE" = true ] || { echo "::error::the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are missing: nothing is released"; exit 1; }
+  # the image of each architecture, built and tested on a machine of that architecture, then kept on the private registry
+  # under this commit. The image outgrew a stock runner's disk, so the disk is freed first.
+  image:
+    needs: ready
+    if: needs.ready.outputs.version != ''
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, on: ubuntu-24.04 }
+          - { arch: arm64, on: ubuntu-24.04-arm }
+    runs-on: "${{ matrix.on }}"
+    permissions: { contents: read, packages: write }
+    env: { IMG: "ade-computer-release:${{ matrix.arch }}", ARCH: "${{ matrix.arch }}" }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - run: ADE_COMPUTER_IMAGE_TESTS=1 ADE_COMPUTER_TEST_IMAGE="$IMG" ADE_COMPUTER_TEST_KEEP_IMAGE=1 bash tests/run.sh
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [ "$(docker image inspect -f '{{.Architecture}}' "$IMG")" = "$ARCH" ] || { echo "::error::the image is not $ARCH"; exit 1; }
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMG" "ghcr.io/better-ade/ade-computer:$GITHUB_SHA-$ARCH"
+          docker push "ghcr.io/better-ade/ade-computer:$GITHUB_SHA-$ARCH"
+  # the tag and the GitHub release. The image tests ran above, on both architectures; here the rest runs once more.
+  release:
+    needs: [ready, image]
+    permissions: { contents: write }
+    uses: better-ade/.github/.github/workflows/release.yml@66d7e79141176f576c8e96a97020fd17a664375d # v1
+    with:
+      command: "bash tests/run.sh"
+      runs-on: ubuntu-24.04
+  # the tested images, under the version's name: .github/publish.sh. Only this job is given the Docker Hub token.
+  publish:
+    needs: [ready, release]
     runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: { fetch-depth: 0 }
-      - id: v
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - env:
+          GH_TOKEN: "${{ github.token }}"
+          V: "${{ needs.ready.outputs.version }}"
+          DOCKERHUB_USERNAME: "${{ secrets.DOCKERHUB_USERNAME }}"
+          DOCKERHUB_TOKEN: "${{ secrets.DOCKERHUB_TOKEN }}"
         run: |
-          git fetch --tags --force
-          V=$(tr -d ' \n' < VERSION)
-          if [ "$(git rev-list -n 1 "v$V" 2> /dev/null)" = "$GITHUB_SHA" ]; then echo "version=$V" >> "$GITHUB_OUTPUT"
-          else echo "::notice::v$V is not this commit; no image is published"; fi
-      - if: steps.v.outputs.version != ''
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
-      - if: steps.v.outputs.version != ''
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - if: steps.v.outputs.version != ''
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - if: steps.v.outputs.version != ''
-        env: { GH_TOKEN: "${{ github.token }}", V: "${{ steps.v.outputs.version }}" }
-        run: |
+          [ "$(git rev-list -n 1 "v$V" 2> /dev/null)" = "$GITHUB_SHA" ] || { echo "::error::v$V is not this commit; no image is published"; exit 1; }
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --platform linux/amd64,linux/arm64 --push \
-            -t "ghcr.io/better-ade/ade-computer:$V" -t ghcr.io/better-ade/ade-computer:latest image
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
+          bash .github/publish.sh

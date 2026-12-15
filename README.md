@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.8`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
+Status: version `0.1.9`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
 See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
@@ -14,7 +14,7 @@ the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; 
 
 | Part | What it is |
 |---|---|
-| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, Claude Code, the Gemini CLI, tmux, git, Go, Rust, Java, Python, Node, Bun, a browser for agents, and desktop apps |
+| **Image** | Ubuntu 24.04 with an XFCE desktop (seen in the browser, on your own machine only), `ade`, the Gemini CLI, tmux, git, Go, Rust, Java, Python, Node, Bun, a browser for you and your agents, and desktop apps; Claude Code is downloaded when a computer first starts |
 | **Launcher** | `bin/ade-computer up <name>` starts a computer, for one engagement or several; `list`, `open`, `shell`, `stop`, `rm` manage them; `save`, `images`, `rmi` keep installed states as local images; several can run at once |
 
 A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
@@ -46,14 +46,16 @@ only when the desktop and noVNC both answer.
 
 Every download is pinned: apt packages are named in `image/packages.txt` (Ubuntu 24.04's own versions, by name, not
 pinned to a version), everything else is in `image/versions.env`, downloaded over https from its publisher and checked
-against a sha256 before use (the Gemini CLI, from npm, against the registry's sha512 integrity). One download has no
-published hash: the Chromium build that Playwright fetches for the pinned Playwright MCP.
+against a sha256 before use (the Gemini CLI, from npm, against the registry's sha512 integrity). `image/third-party.txt`
+(in the image at `/usr/local/share/ade-computer/third-party.txt`) lists each program, its licence and where it comes from.
 
-- **ADE:** `ade` from ade-cli's release v0.2.23, checked against the pinned sha256 and against the one that release's
+- **ADE:** `ade` from ade-cli's release v0.2.24, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
-- **Claude Code** at a pinned version, with its own updater off and ade's daily `claude update` off
-  (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. No login is in the image: sign in inside the
+- **Claude Code** is not in the image: each new computer downloads it from Anthropic when it first starts (about
+  400 MB, so it needs the internet), at a pinned version, checked against its sha256. So does an `--ephemeral` one, and
+  one made again after `rm --keep-home`; a restart does not. Its own updater and ade's daily
+  `claude update` are off (`DISABLE_AUTOUPDATER=1`, `ADE_NO_CLAUDE_UPDATE=1`), so the pin holds. Sign in inside the
   computer; the login stays in that computer's home volume.
 - **Gemini CLI** (`gemini`, Google's `@google/gemini-cli`) at a pinned version: the registry's tarball, checked against
   the pinned integrity, then unpacked as it is: npm does not install it, since its optional native packages would come
@@ -64,17 +66,21 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
   `JAVA_HOME` set. Ubuntu keeps `pip` out of its own Python, so make a `python3 -m venv` per project. `rustup`, Maven
   and Gradle are not included; a project can add them to its home.
 - **Tools:** git, python3, node, bun, tmux, gh, gitleaks, and ade's viewer extras that apt has (bat, poppler, chafa).
-- **Browser:** Brave, the desktop's browser: in the menu and on the Desktop, as `brave`, and it opens links (`x-www-browser`
-  and the `http`, `https` and `text/html` defaults). Its release zip, pinned with its sha256; image only. Its policies
-  (`/etc/brave/policies/managed/ade-computer.json`) turn off its usage pings and statistics and its default-browser
-  check. Nothing updates it: a new version comes with a new image.
-- **Browser for agents:** Playwright's Chromium (through the pinned Playwright MCP), as `chromium`, headless or on the
-  desktop.
-- **Desktop apps** (each in the menu and on the Desktop): Visual Studio Code (Microsoft's package, `--password-store=basic`
-  because there is no keyring; telemetry off in a new home; its first window offers a sign-in, which "Continue without
-  Signing In" closes), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`), PuTTY (`putty`, `plink`,
+- **Browser:** Chromium, in the menu and on the Desktop, as `chromium`, and it opens links (`x-www-browser` and the
+  `http`, `https` and `text/html` defaults). Your agents use the same one through the pinned Playwright MCP, headless or
+  on the desktop. It is ungoogled-chromium, the open build without Google's services, so it has no Google sign-in or
+  sync. Its policies (`/etc/chromium/policies/managed/ade-computer.json`) turn off usage reports and the
+  default-browser check. Nothing updates it: a new version comes with a new image. **It has no Safe Browsing**: that
+  list is Google's, so nothing warns you, or an agent, about a site known to be dangerous.
+- **Coming from a computer before 0.1.9:** Brave's bookmarks, passwords and sign-ins are not moved to Chromium. Export
+  them in Brave before you move to the new image. The old profile stays in `~/.config/BraveSoftware`, unused; it holds
+  those sign-ins, so delete it when you are done (`rm -rf ~/.config/BraveSoftware`). VS Code's extensions are not moved
+  either: install them again in VSCodium, from the Open VSX shop.
+- **Desktop apps** (each in the menu and on the Desktop): VSCodium (`code`: the open build of VS Code, with the
+  Open VSX extension shop; `--password-store=basic` because there is no keyring; telemetry off in a new home; an older
+  computer's VS Code settings stay in `~/.config/Code`, unused), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`), PuTTY (`putty`, `plink`,
   `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
-- **The browsers' and VS Code's sandbox:** `brave`, `chromium` and `code` (from the menu or typed in a terminal) keep their own
+- **The browser's and the editor's sandbox:** `chromium` and `code` (from the menu or typed in a terminal) keep their own
   sandbox wherever the computer can make a user namespace (Docker Desktop on a Mac can). Where it cannot (Docker's
   default seccomp profile on a Linux machine refuses them), they run with `--no-sandbox`: then a hostile web page, or a
   preview of a hostile file, runs with the rights of `ade`, who has `sudo`, next to the sign-ins in the home.
@@ -83,7 +89,8 @@ published hash: the Chromium build that Playwright fetches for the pinned Playwr
 
 You are the user `ade` (uid 1000), with `sudo` and no password, so agents can install what a project needs. **The
 container is the wall**: anything inside it can become root inside it. Do not give a computer anything you would not
-give the agents in it. Nothing in the computer runs as root unless you or an agent use `sudo`. `/home/ade` is a
+give the agents in it. Nothing in the computer runs as root unless you or an agent use `sudo`, with one exception: the
+first start's download of Claude Code, which installs it for the whole computer. `/home/ade` is a
 volume: it survives `docker rm`, and a new container on the same volume finds it.
 
 ### The desktop
@@ -100,7 +107,8 @@ the computer then keeps that hub's jobs running (the morning briefing, the monit
 `HUB_CHAT=telegram` in `hub.conf`, the Telegram chat), with no terminal open, and starts them again after a restart. It
 needs a hub whose `bin/schedule` has `run`; `bin/schedule uninstall` ends it. The runner's lines are in
 `~/.agent-hub/<hub>/logs/schedule.log`. The launcher gives a new computer this machine's time zone, so the briefing
-comes at your hour; a computer made before 0.1.8 stays on UTC. While a computer is stopped, or this machine sleeps,
+comes at your hour; a computer made before 0.1.8 stays on UTC. On a new computer the jobs begin once Claude Code has
+arrived, since they use it. While a computer is stopped, or this machine sleeps,
 nothing runs.
 
 The desktop password (at least 8 characters) reaches x11vnc as a VNC password file, so no character in it means
@@ -126,20 +134,23 @@ It asks nothing and is safe to run again; a second run needs no network. **It cr
 password** when there is none (an `ade` account that already exists keeps its own sudo rules). It never removes a user:
 where uid 1000 is taken, `ade` gets the next free uid. It leaves the machine's other things alone: a Node already in
 `/usr/local` is used, not replaced; apt lists, other packages' apt sources and their menu entries stay as they are; no
-login-wide settings or wrappers are added (those are image-only, the Gemini CLI's settings too). On such a machine the desktop listens on
+login-wide settings or wrappers are added (those are image-only, the Gemini CLI's settings too). Chromium goes in
+`/opt/chromium`, and the Playwright folders that lead to it in `/opt/ms-playwright`; where `/opt/chromium` already holds
+something else, the script stops and leaves it. On such a machine the desktop listens on
 `127.0.0.1:6080` only: reach it through an SSH tunnel (`ssh -N -L 6080:127.0.0.1:6080 <you>@<machine>`, then
 `http://localhost:6080`).
 
-### The published image is private
+### The published image
 
-The release workflow publishes `ghcr.io/better-ade/ade-computer:<version>` for linux/amd64 and linux/arm64 as a private
-package (it never changes the package's visibility). To pull it, sign in to the registry yourself, typing a token with
-`read:packages` at the prompt (never put a token in a file or a command line):
+The release workflow publishes `betterade/ade-computer:<version>` (and `:latest`) on Docker Hub, for linux/amd64 and
+linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one published. It
+is public, so you need no sign-in:
 
 ```
-docker login ghcr.io -u <your GitHub user>
-docker pull ghcr.io/better-ade/ade-computer:0.1.8
+docker pull betterade/ade-computer:0.1.9
 ```
+
+The same release is kept as a private copy at `ghcr.io/better-ade/ade-computer`.
 
 ## The launcher
 
@@ -156,8 +167,7 @@ bin/ade-computer stop web                                          # stopped; it
 bin/ade-computer rm web                                            # asks, then removes it and its home
 ```
 
-Without `--image` it uses `ghcr.io/better-ade/ade-computer:<this version>` (private: `docker login ghcr.io` first; see
-above) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
+Without `--image` it uses `betterade/ade-computer:<this version>` (from Docker Hub, no sign-in) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
 
 Each computer gets:
 - its own container `ade-computer-<name>` and home volume `ade-computer-<name>-home` (kept until `rm`; `rm --keep-home`

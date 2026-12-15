@@ -17,7 +17,10 @@
 #      next); SIGTERM (docker stop) stops them all and exits 0.
 #   4. beside the desktop it keeps ade-computer-schedules, which runs the hubs' schedules and Telegram chats (story CT1).
 #      It is no part of the desktop: when it ends it is started again and the desktop stays. A stop waits up to 16
-#      seconds for it, inside the launcher's 20.
+#      seconds for it, inside the launcher's 20. In the image it starts only once Claude Code is there (5.): a hub's
+#      chat that cannot start Claude a few times gives up for good, and a briefing that fails counts as sent.
+#   5. Claude Code is not in the image: the first start downloads it once, at its pinned version and checked against its
+#      sha256 (install.sh --claude), trying again until it works. The desktop doesn't wait for it.
 # Run again while a desktop runs (docker exec), it says so and exits 0. A restart after docker stop clears the stale X
 # lock first, so it can run any number of times.
 set -u
@@ -58,25 +61,35 @@ export DISPLAY=:1 HOME=/home/ade USER=ade LOGNAME=ade SHELL=/bin/bash
 cd "$HOME" || exit 1
 mkdir -p "$HOME/Project" "$HOME/Desktop" "$HOME/.config"
 # the desktop launchers of the image's apps, on a home that has none yet (a launcher the owner removed stays removed:
-# the marker says which were put there once); VS Code's telemetry off until the owner changes it
+# the marker says which were put there once); VSCodium's telemetry off until the owner changes it. A home from
+# before 0.1.9 has launchers of Brave and VS Code, which are gone: Brave's goes (Chromium's arrives below), VS Code's
+# becomes VSCodium's
+rm -f "$HOME/Desktop/ade-computer-brave.desktop"
+if grep -qx 'Name=Visual Studio Code' "$HOME/Desktop/ade-computer-code.desktop" 2> /dev/null && [ -f /usr/share/applications/ade-computer-code.desktop ]; then
+  cp /usr/share/applications/ade-computer-code.desktop "$HOME/Desktop/ade-computer-code.desktop"; fi
 for f in /usr/share/applications/ade-computer-*.desktop; do
   [ -f "$f" ] || continue; b="${f##*/}"
   grep -qxF "$b" "$HOME/.config/ade-computer-launchers" 2> /dev/null && continue
   cp "$f" "$HOME/Desktop/$b" && chmod 755 "$HOME/Desktop/$b" && echo "$b" >> "$HOME/.config/ade-computer-launchers"
 done
-if [ ! -e "$HOME/.config/Code/User/settings.json" ]; then
-  mkdir -p "$HOME/.config/Code/User"
-  printf '%s\n' '{' '  "telemetry.telemetryLevel": "off",' '  "workbench.startupEditor": "none"' '}' > "$HOME/.config/Code/User/settings.json"
+if [ ! -e "$HOME/.config/VSCodium/User/settings.json" ]; then
+  mkdir -p "$HOME/.config/VSCodium/User"
+  printf '%s\n' '{' '  "telemetry.telemetryLevel": "off",' '  "workbench.startupEditor": "none"' '}' > "$HOME/.config/VSCodium/User/settings.json"
 fi
-PIDS=""; NAMES=""; SCHED=""
-stop_all() { local p i=0; [ -z "$SCHED" ] || kill "$SCHED" 2> /dev/null
+PIDS=""; NAMES=""; SCHED=""; CLAUDE=""
+stop_all() { local p i=0; [ -z "$SCHED" ] || kill "$SCHED" 2> /dev/null; [ -z "$CLAUDE" ] || kill "$CLAUDE" 2> /dev/null
   for p in $PIDS; do kill "$p" 2> /dev/null; done; sleep 1; for p in $PIDS; do kill -9 "$p" 2> /dev/null; done
   while [ -n "$SCHED" ] && kill -0 "$SCHED" 2> /dev/null && [ "$i" -lt 150 ]; do i=$((i + 1)); sleep 0.1; done; }
 trap 'stop_all; exit 0' TERM INT
 # part <name> <command...>: started in the background with its log in RUN, without the lock
 part() { local n="$1"; shift; "$@" > "$RUN/$n.log" 2>&1 9>&- & PIDS="$PIDS $!"; NAMES="$NAMES $n:$!"; }
 # the hubs' schedules: its own line, not a part, so its end never takes the desktop down
-schedules() { /usr/local/bin/ade-computer-schedules >> "$RUN/schedules.log" 2>&1 9>&- & SCHED=$!; }
+no_claude_yet() { [ -f /etc/ade-computer-image ] && [ ! -x /usr/local/bin/claude ]; }
+schedules() { no_claude_yet && return 0; /usr/local/bin/ade-computer-schedules >> "$RUN/schedules.log" 2>&1 9>&- & SCHED=$!; }
+# Claude Code's one download (5. above): not a part either; a longer pause after each failure, up to 5 minutes
+claude_code() { no_claude_yet || return 0
+  ( n=10; until sudo -n bash /usr/local/lib/ade-computer/install.sh --claude; do sleep "$n"; n=$((n * 2)); [ "$n" -le 300 ] || n=300; done
+  ) >> "$RUN/claude.log" 2>&1 9>&- & CLAUDE=$!; }
 down() { say "$1; the desktop is going down"; stop_all; exit 1; }
 
 # a stale display from before a docker stop (this script holds the lock, so it is no live desktop of ours)
@@ -92,10 +105,11 @@ part x11vnc x11vnc -display :1 -localhost -rfbport 5900 -rfbauth "$RUN/vncauth" 
 part websockify python3 /usr/local/share/ade-computer/novnc-proxy.py --web /usr/share/novnc \
   --auth-plugin ExpectOrigin --auth-source "$ORIGINS" "$LISTEN" 127.0.0.1:5900
 part xfce dbus-launch --exit-with-session startxfce4
+claude_code
 schedules
 echo "ade-computer: the desktop is up (noVNC on $LISTEN, password required)"
 while :; do
   for np in $NAMES; do kill -0 "${np#*:}" 2> /dev/null || down "${np%%:*} stopped"; done
-  kill -0 "$SCHED" 2> /dev/null || schedules
+  { [ -n "$SCHED" ] && kill -0 "$SCHED" 2> /dev/null; } || schedules
   sleep 2 & wait $!
 done

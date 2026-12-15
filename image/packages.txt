@@ -27,7 +27,7 @@ python3-dev
 build-essential
 pkg-config
 libssl-dev
-# Playwright's Chromium: its Ubuntu 24.04 libraries (playwright-core's list), so it needs no --with-deps
+# Chromium: its Ubuntu 24.04 libraries (playwright-core's list for its own build, which holds for this one)
 libasound2t64
 libatk-bridge2.0-0t64
 libatk1.0-0t64
@@ -52,7 +52,7 @@ libxrandr2
 fonts-dejavu-core
 fonts-liberation
 fonts-noto-color-emoji
-# desktop apps (owner, 2026-11-22): PuTTY, DB Browser for SQLite, the database clients, and what the .debs of VS Code,
+# desktop apps (owner, 2026-11-22): PuTTY, DB Browser for SQLite, the database clients, and what the .debs of VSCodium,
 # DBeaver and the ADE terminal need (they are installed with dpkg -i, so their dependencies are listed here)
 putty
 putty-tools

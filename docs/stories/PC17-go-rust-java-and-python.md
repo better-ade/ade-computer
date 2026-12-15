@@ -34,3 +34,5 @@ Not included: rustup (it fetches toolchains that are not pinned), Maven, Gradle.
 5. The README lists the languages (`languages_listed`).
 
 ## Verification record
+CI run 49207644062 (amd64, image tests on) is green on 21b1161: test_image 13, test_launcher 22, test_schedules 9 and
+test_static 12 ran, 0 skipped.
