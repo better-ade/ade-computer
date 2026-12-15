@@ -4,7 +4,7 @@ An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and e
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
 Status: version `0.1.9`. The image (PC1), the launcher (PC2), and task computers with saved images (PC3) are built.
-See `docs/stories/`. The repo is private: `gh repo clone better-ade/ade-computer`, then run the commands below in it.
+See `docs/stories/`. Clone this repo (`git clone https://github.com/better-ade/ade-computer`) and run the commands below in it.
 
 Where it fits: ade-computer (this repo) is an isolated desktop to run ADE in. The rest of ADE:
 [ade](https://github.com/better-ade/ade-cli), the command (in the image); [ade-brain](https://github.com/better-ade/ade-brain), the
@@ -20,6 +20,34 @@ the skills; [ade-secrets](https://github.com/better-ade/ade-secrets), the keys; 
 A computer is not given your home folder, your keys or the Docker socket, and a project folder is shared with it only
 when you name one. It can reach the internet and, on Docker Desktop, services on this machine that listen on localhost:
 see "What a computer can reach" below.
+
+## Quick start
+
+You need Docker. The image is public, for linux/amd64 and linux/arm64, so no sign-in:
+
+```
+docker pull ghcr.io/better-ade/computer:0.1.9
+```
+
+Start a computer with the launcher, from a clone of this repo. It makes the computer's password, starts it, and prints
+its address and where the password is:
+
+```
+bin/ade-computer up try
+```
+
+Or with Docker alone:
+
+```
+mkdir -p ~/.config/ade/computers/try && chmod 700 ~/.config/ade/computers/try
+( umask 077; head -c 12 /dev/urandom | base64 | tr -d '/+=' > ~/.config/ade/computers/try/password )
+docker run -d --name ade-computer-try -v ade-computer-try-home:/home/ade -p 127.0.0.1:6080:6080 \
+  -v ~/.config/ade/computers/try/password:/run/ade-computer/password:ro \
+  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.9
+```
+
+Then open http://127.0.0.1:6080 and type the password from `~/.config/ade/computers/try/password`. On first start it
+downloads Claude Code (about 400 MB); sign in to Claude and GitHub inside the computer.
 
 ## The image
 
@@ -151,12 +179,12 @@ something else, the script stops and leaves it. On such a machine the desktop li
 
 ### The published image
 
-The release workflow publishes `betterade/ade-computer:<version>` (and `:latest`) on Docker Hub, for linux/amd64 and
-linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one published. It
-is public, so you need no sign-in:
+The release workflow publishes `ghcr.io/better-ade/computer:<version>` (and `:latest`) on GitHub's registry, for
+linux/amd64 and linux/arm64. Each is built and tested on a machine of its own kind first, and the tested image is the one
+published. It is public, so you need no sign-in:
 
 ```
-docker pull betterade/ade-computer:0.1.9
+docker pull ghcr.io/better-ade/computer:0.1.9
 ```
 
 The same release is kept as a private copy at `ghcr.io/better-ade/ade-computer`.
@@ -176,7 +204,7 @@ bin/ade-computer stop web                                          # stopped; it
 bin/ade-computer rm web                                            # asks, then removes it and its home
 ```
 
-Without `--image` it uses `betterade/ade-computer:<this version>` (from Docker Hub, no sign-in) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
+Without `--image` it uses `ghcr.io/better-ade/computer:<this version>` (public, no sign-in) or `ADE_COMPUTER_IMAGE`. `--image` pulls from whatever registry it names: name only images you trust.
 
 Each computer gets:
 - its own container `ade-computer-<name>` and home volume `ade-computer-<name>-home` (kept until `rm`; `rm --keep-home`
@@ -262,5 +290,5 @@ bash tests/run.sh                                 # this repo's own check (no Do
 ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh      # also builds the image and starts computers from it (CI does this)
 ```
 
-CI runs the second form on an Ubuntu runner for linux/amd64 on every pull request; the repo is private, so CI builds
-one architecture and the release builds both.
+CI runs the second form on an Ubuntu runner for linux/amd64 on every pull request; the release builds both
+architectures.

@@ -1,8 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
+  hub turns it on (PC19).
+
 ## 0.1.9
 
-- The image is public on Docker Hub, as `betterade/ade-computer`: starting a computer needs no registry sign-in (PC18).
+- The image is public on GitHub's registry, as `ghcr.io/better-ade/computer`: starting a computer needs no registry
+  sign-in (PC18, PC21).
 - VSCodium 1.143.17232 replaces Visual Studio Code, whose licence does not let us publish it. `code` still starts it;
   extensions come from the Open VSX shop: install yours again. Older VS Code settings stay in `~/.config/Code`,
   unused (PC18).
@@ -16,8 +22,8 @@
 - The release tests the image on both architectures, and publishes those very images (PC18).
 - `third-party.txt`, in the image, names every bundled program, its licence and its source (PC18).
 - ade-cli 0.2.24: its install opens a short wizard (PC18).
-- `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
-  hub turns it on (PC19).
+- The ADE terminal 0.41.0 (PC20): the sub-terminal strip sits beside the terminal, a ring shows a working agent, a
+  sub-terminal closes from a right-click menu, the lead agent wears a crown, and a faded edge shows more to scroll.
 
 ## 0.1.8
 
