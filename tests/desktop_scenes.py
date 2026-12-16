@@ -157,6 +157,16 @@ def desk_size():
     return int(got.group(1)), int(got.group(2))
 
 
+def embedded(x11, w):
+    """The window classes inside a window: another program's window shown in it (XEmbed) keeps its own class."""
+    found, todo = set(), list(x11.tree(w)[1])
+    while todo:
+        k = todo.pop()
+        found.update(c.lower() for c in x11.classes(k))
+        todo += x11.tree(k)[1]
+    return sorted(found)
+
+
 def background(x11, size):
     """A spot on the desktop's background (xfdesktop), with room for a menu below it and to its right if there is one."""
     near = [(gx, gy) for gy in range(150, size[1] // 2, 40) for gx in range(size[0] // 2, size[0] - 250, 60)]
@@ -401,6 +411,14 @@ def scene_shells():
     os.makedirs("/tmp/pc19-launchers", exist_ok=True)
     launch["launcher editor"] = "exo-desktop-item-edit --create-new /tmp/pc19-launchers"
     launch["shortcut settings"] = "xfce4-keyboard-settings"
+    # PC23: the settings windows that take a command, and the Settings Manager
+    launch["default applications"] = "xfce4-mime-settings"
+    launch["session and startup"] = "xfce4-session-settings"
+    launch["settings editor"] = "xfce4-settings-editor"
+    launch["settings manager"] = "xfce4-settings-manager"
+    # the shortcut editor shown inside the Settings Manager's window, as a click on its Keyboard icon shows it
+    # (-d or --dialog takes the name of the dialog's .desktop file)
+    launch["keyboard in the settings manager"] = "xfce4-settings-manager --dialog=xfce-keyboard-settings"
     # the Run dialog's shortcut with keys after it (a review's live run): refused before anything is sent
     spot = background(x11, size)
     if not spot:
@@ -436,6 +454,15 @@ def scene_shells():
             continue
         time.sleep(3)
         wid = hex(new[0]["id"])
+        if what == "keyboard in the settings manager":
+            inside = []
+            for _ in range(20):
+                inside = embedded(x11, new[0]["id"])
+                if "xfce4-keyboard-settings" in inside:
+                    break
+                time.sleep(0.5)
+            say("xfce4-keyboard-settings" in inside, "no_command_windows",
+                f"{what}: the shortcut editor is inside the Settings Manager's window (it holds {inside or 'nothing'})")
         activate(wid)
         name = x11.focused_app()[0]
         x0, y0, w, h = geometry(wid)

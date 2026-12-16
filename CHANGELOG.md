@@ -4,6 +4,8 @@
 
 - `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
   hub turns it on (PC19).
+- `ade-desktop-mcp` also refuses Default Applications, Session and Startup, the Settings Manager and the Settings
+  Editor: each can set a command (PC23).
 
 ## 0.1.9
 

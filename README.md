@@ -154,7 +154,8 @@ stops a page from elsewhere from trying passwords through your browser; any prog
 `drag`, `scroll`, `type` and `key`. It sees the whole desktop, so close what an agent should not see first. Before each
 act, and again before each line and key of one, it checks four things: the act names its app and that app's window is
 really there; the window does not run commands (terminals, the ADE terminal, VSCodium, PuTTY, the Run dialog, the
-launcher and shortcut editors: use Bash); the mouse has not moved since the last screenshot (your hand wins); and no
+launcher and shortcut editors, Default Applications, Session and Startup, the Settings Manager and the Settings Editor:
+use Bash); the mouse has not moved since the last screenshot (your hand wins); and no
 other agent session is using it. Typed text never appears in a process list or a log. No agent has it until a hub
 turns it on.
 
