@@ -1,8 +1,8 @@
 # PC23: the settings windows that run commands are refused
 
-Status: **Approved** (owner, 2026-12-16: "yes please" to a story that refuses Default Applications and Session and
-Startup, then "yes to all" to building it with all four windows). Built 2026-12-16 by the developer; not Done until
-the reviewer's gate.
+Status: **Done** (2026-12-16, the reviewer's gate on 9645bd9; record below). Approved by the owner, 2026-12-16: "yes
+please" to a story that refuses Default Applications and Session and Startup, then "yes to all" to building it with all
+four windows. Built 2026-12-16 by the developer.
 Risk: **high** (the desktop tool's guard on what an agent can reach).
 Verification: `bash tests/run.sh`. CI's `pull_request` run builds the image (`ADE_COMPUTER_IMAGE_TESTS=1`, amd64).
 After: PC19 (pull request #25; the lines below are that branch's, commit 691b8cd).
@@ -135,3 +135,41 @@ and the tool added, on display :1:
 - Thunar's custom actions (Edit, then Configure custom actions, takes a command). Not tested live. Refusing the
   whole file manager is a larger choice, so it needs its own story.
 - The hub's switch and prompts (V8).
+
+## Verification record
+- 2026-12-16, the reviewer, on 9645bd9. The gate, `bash tests/run.sh`, exit 0:
+  ```
+  ok    test_desktop_mcp.sh: 11 ran, 8 skipped
+  ok    test_image.sh: 0 ran, 17 skipped
+  ok    test_launcher.sh: 20 ran, 2 skipped
+  ok    test_publish.sh: 5 ran, 0 skipped
+  ok    test_schedules.sh: 9 ran, 0 skipped
+  ok    test_static.sh: 17 ran, 0 skipped
+  ok
+  ```
+  The image half is skipped there. The amd64 image run is CI's, on the pull request; it must read pass before the merge.
+- The scenes, all 8 criteria, passed on arm64 in a throwaway image (ghcr.io/better-ade/computer:0.1.9 plus xdotool,
+  scrot, python3-pil and this `desktop-mcp.py`, built on `desktop-linux`), removed after: `tests/test_desktop_mcp.sh`
+  with `ADE_COMPUTER_IMAGE_TESTS=1`, every line ok. The shells scene gave 74 pass and 0 FAIL, and the Keyboard page was
+  inside the Settings Manager's window (`['xfce4-keyboard-settings']`).
+- Each criterion's test fails without the fix:
+  - `no_command_windows_logic`: fails with the four names taken out of `SHELLS`, and with each one alone taken out (4
+    of 4).
+  - `no_command_windows`: the shells scene with 691b8cd's tool fails 25 checks. Every act on the four windows, and on
+    the Keyboard page inside the Settings Manager, goes through.
+  - `desktop_tool_listed`: fails with README.md and `.ade/context/computer.md` as at 691b8cd (8 lines), and with the
+    README alone (4).
+- Review (high): the thorough review of the diff and one adversarial pass, live. No material flaw. A dialog these
+  programs open in a window of its own belongs to the same program and is refused. Seen live: Session and Startup's
+  "Add application", opened from the page inside the Settings Manager, is refused as `xfce4-session-settings`.
+  Open, not blocking (outside the four, under the "Not a wall" line of `.ade/context/computer.md`):
+  - medium: Default Applications' chooser runs under another program, `xfce4-mime-helper`. The image sets no Mail
+    Reader (helpers.rc names thunderbird, which is not installed). So Applications, then Mail Reader, opens "Choose
+    Preferred Application". Its "Other..." takes a command, and OK runs it at once and keeps it as the Mail Reader. Six
+    acts, each naming its app (xfce4-panel twice, xfce4-mime-helper four times), ran `touch`, and a later click on Mail
+    Reader ran it again (live). Naming `xfce4-mime-helper` in check 2 is a small follow-up.
+  - low: the scene's "nothing typed reached it" line cannot fail for a settings window, because typing `touch ...`
+    into one makes no file. The refusal checks before it carry the criterion.
+  - low: `desktop_tool_listed` finds the four names anywhere in `.ade/context/computer.md`, not only on check 2's line.
+  - Outside Xfce's settings, not tested live: Thunar's "Open With Other Application" also takes a custom command (for
+    the Thunar story, with custom actions), and LibreOffice's Basic macros can call `Shell`.
