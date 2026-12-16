@@ -150,4 +150,29 @@ What stays: a gap of a few milliseconds between a part's check and its xdotool c
 between the check and the click").
 
 ## Verification record
-None yet.
+- 2026-12-16, the reviewer, on 2170c74 (after fix round 1). The gate, `bash tests/run.sh`, exit 0:
+  ```
+  ok    test_desktop_mcp.sh: 11 ran, 8 skipped
+  ok    test_image.sh: 0 ran, 17 skipped
+  ok    test_launcher.sh: 20 ran, 2 skipped
+  ok    test_publish.sh: 5 ran, 0 skipped
+  ok    test_schedules.sh: 9 ran, 0 skipped
+  ok    test_static.sh: 17 ran, 0 skipped
+  ok
+  ```
+  The image half is skipped there. The amd64 image run is CI's, on the pull request once 2170c74 is pushed; it must
+  read pass before the merge. On fd8af3c, CI run 49623689838 was green (test_desktop_mcp.sh 17 ran, 0 skipped).
+- The scenes of `tests/desktop_scenes.py`, all 8 criteria, passed on arm64 in a throwaway image (0.1.9 plus xdotool,
+  scrot, python3-pil and this `desktop-mcp.py`, the branch's whole image change), removed after.
+- Each fix undone in a copy makes its test fail, 12 of 12: the checks per combination, the ctrl/alt/super-last rule,
+  codes, `\r`, `\t`, the check before Return, the two windows, the lock's home, the holder's limit, the refusal's text,
+  `app` in the log, `params`.
+- Review (high): the build's thorough review of the fix and one adversarial pass. No material flaw. Keyboard opened
+  inside the Settings Manager reads as `xfce4-settings-manager`, and its command dialog is still refused (live). Open,
+  not blocking (the "Not a wall" line of `.ade/context/computer.md`):
+  - medium: Default Applications (`xfce4-mime-settings`) takes a custom browser command and the XF86WWW key runs it.
+    Five acts, each naming its app, ran `touch` (live). Session and Startup (`xfce4-session-settings`, an autostart
+    command) takes acts too. Naming both in check 2 is a small follow-up.
+  - low: one combination can hold many keys and Return (`x+t+e+r+m+Return`), checked once; a JSON line nested about
+    100,000 deep stops the server (RecursionError; the lock frees); ISO_Level3_Shift and Mode_switch are not in
+    `HOLDS` (no binding uses them).
