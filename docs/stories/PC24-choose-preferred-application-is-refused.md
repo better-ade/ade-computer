@@ -1,8 +1,8 @@
 # PC24: the Choose Preferred Application window is refused
 
-Status: **Approved** (owner, 2026-12-16: "yes please" to a story that refuses the "Choose Preferred Application"
-window, then "continue" and "yes" to building it). Built 2026-12-16 by the developer; not Done until the reviewer's
-gate.
+Status: **Done** (2026-12-16, the reviewer's gate on d57a6e3; record below). Approved by the owner, 2026-12-16: "yes
+please" to a story that refuses the "Choose Preferred Application" window, then "continue" and "yes" to building it.
+Built 2026-12-16 by the developer.
 Risk: **high** (the desktop tool's guard on what an agent can reach).
 Verification: `bash tests/run.sh`. CI's `pull_request` run builds the image (`ADE_COMPUTER_IMAGE_TESTS=1`, amd64).
 After: PC23 (merged in #29, 3f78a0a; the lines below are main's at that commit).
@@ -173,3 +173,48 @@ python3-pil and the tool added, on display :1:
   story.
 - LibreOffice's Basic macros, which can call `Shell`.
 - PC19's low findings, and the hub's switch and prompts (V8).
+
+## Verification record
+- 2026-12-16, the reviewer, on d57a6e3. The gate, `bash tests/run.sh`, exit 0:
+  ```
+  ok    test_desktop_mcp.sh: 11 ran, 8 skipped
+  ok    test_image.sh: 0 ran, 17 skipped
+  ok    test_launcher.sh: 20 ran, 2 skipped
+  ok    test_publish.sh: 5 ran, 0 skipped
+  ok    test_schedules.sh: 9 ran, 0 skipped
+  ok    test_static.sh: 17 ran, 0 skipped
+  ok
+  ```
+  The image half is skipped there. The amd64 image run is CI's, on the pull request; it must read pass before the merge.
+- The scenes, all 8 criteria, passed on arm64 in a throwaway image (ghcr.io/better-ade/computer:0.1.9 plus xdotool,
+  scrot, python3-pil and this `desktop-mcp.py`, built on `desktop-linux`), removed after: a copy of
+  `tests/test_desktop_mcp.sh` that skips the build, with `ADE_COMPUTER_IMAGE_TESTS=1`, every line ok. The shells scene
+  gave 82 pass and 0 FAIL. The chooser was open as `xfce4-mime-helper: 'Choose Preferred Application'` before the acts,
+  each of the five acts was refused ("xfce4-mime-helper runs commands: use Bash. Nothing was sent"), and helpers.rc was
+  still absent after.
+- Each criterion's test fails without the fix:
+  - `no_command_windows_logic`: fails with 3f78a0a's tool (no `xfce4-mime-helper` in `SHELLS`), and with each new case
+    alone: by program and class, by program alone, by class alone (3 of 3).
+  - `no_command_windows`: PC24's shells scene with 3f78a0a's tool gives 76 pass and 6 FAIL. All five acts on the chooser
+    go through, and they leave `MailReader=custom-MailReader` in helpers.rc.
+  - `desktop_tool_listed`: fails with README.md and `.ade/context/computer.md` as at 3f78a0a (2 lines), and with the
+    README alone (1).
+- Review (high): the thorough review of the diff and one adversarial pass, live. No material flaw.
+  - Every window of the program is refused, for all five acts, even when named. Seen live, opened by the person: the
+    chooser, its menu (a popup), "Choose a custom Mail Reader" from "Other...", and that dialog's "Select application"
+    file chooser.
+  - No other way in under another name was found. In the image, only `xfce4-mime-helper` holds the chooser
+    ("Choose Preferred Application"). Its custom dialog is also in `xfce4-mime-settings`, refused since PC23.
+    `libexo-2` starts `xfce4-mime-helper` as its own process.
+  - The other preferred-application types (WebBrowser, FileManager, TerminalEmulator) run the same program, so they are
+    refused too. In this image only the Mail Reader's program is missing: the system helpers.rc names
+    debian-sensible-browser (chromium), debian-x-terminal-emulator (xfce4-terminal) and thunar, which are all there.
+  Open, not blocking:
+  - low: the scene's end-state check reads only `~/.config/xfce4/helpers.rc`. That is enough here: the home starts
+    with no helpers.rc, and the custom dialog's OK writes helpers.rc at once. It would not be enough for a home that
+    already names a custom Mail Reader. Seen live: a second save in the same chooser changed
+    `custom-MailReader.desktop` to `touch /tmp/pc24-second`, and helpers.rc stayed byte for byte the same. The
+    refusal checks carry the criterion.
+  - Also seen: the chooser's Cancel leaves an empty helpers.rc but keeps `custom-MailReader.desktop` and its command.
+  - Outside this story, as listed above: Thunar's "Open With Other Application" and custom actions, and LibreOffice's
+    Basic macros.
