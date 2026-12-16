@@ -166,7 +166,9 @@ A driver's machine is installed with `image/install.sh --tools` (and `--desktop`
   1. the act names its app, and the window at the spot (both ends of a drag), or with the keyboard, is that app's;
   2. no window that can run commands: `xfce4-terminal`, `better-terminal`, `codium`/`vscodium`/`code`, `putty`,
      `xfce4-appfinder` (the Run dialog), `xterm`, `exo-desktop-item-edit` (a launcher's command),
-     `xfce4-keyboard-settings` (a shortcut's command), by program or window class, even when named;
+     `xfce4-keyboard-settings` (a shortcut's command), `xfce4-mime-settings` (an app's command),
+     `xfce4-session-settings` (an autostart command), `xfce4-settings-manager` (those dialogs in its own window),
+     `xfce4-settings-editor` (any setting), by program or window class, even when named;
   3. the person's hand wins: when the mouse has moved since the last screenshot, a new screenshot first;
   4. one agent session at a time: `~/.local/state/ade-computer/desktop.lock` (0600: pid, last use, and the holder's
      idle limit in seconds); another session's every tool is told the desktop is in use until the holder ends or has

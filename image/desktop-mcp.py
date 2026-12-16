@@ -11,7 +11,8 @@
 #   1. it names its app: the app of the window really there (the process that owns it, as the X server knows it), else
 #      it is refused and told which app is there. A window whose program cannot be told is refused.
 #   2. no windows that run commands: terminals, the ADE terminal, VSCodium, PuTTY, the Run dialog, the launcher and
-#      shortcut editors (commands belong in Bash, where the hub's guards are), even when the act names them
+#      shortcut editors, and the settings windows that take a command (commands belong in Bash, where the hub's
+#      guards are), even when the act names them
 #   3. the person's hand wins: when the mouse has moved since the last screenshot, a new screenshot first
 #   4. one agent session at a time: another is told the desktop is in use until this one has been idle for 5 minutes
 #      (ADE_DESKTOP_IDLE seconds, for tests; the holder's own limit, kept in the lock) or has ended
@@ -26,10 +27,13 @@ import base64, ctypes, ctypes.util, datetime, fcntl, io, json, math, os, pwd, su
 MARK, DISPLAY = "/etc/ade-computer-image", ":1"
 XDOTOOL, SCROT = "/usr/bin/xdotool", "/usr/bin/scrot"
 # the programs whose windows run commands, by their program's name or their window's class (lower case)
-# (exo-desktop-item-edit: a launcher's command; xfce4-keyboard-settings: a shortcut's command)
+# (exo-desktop-item-edit: a launcher's command; xfce4-keyboard-settings: a shortcut's command; xfce4-mime-settings:
+# an app's command; xfce4-session-settings: an autostart command; xfce4-settings-manager: those dialogs in its own
+# window; xfce4-settings-editor: any setting, a shortcut's command too)
 SHELLS = {"xfce4-terminal", "better-terminal", "codium", "vscodium", "code", "putty", "xfce4-appfinder",
           "xterm", "uxterm", "gnome-terminal-server", "x-terminal-emulator", "exo-desktop-item-edit",
-          "xfce4-keyboard-settings"}
+          "xfce4-keyboard-settings", "xfce4-mime-settings", "xfce4-session-settings", "xfce4-settings-manager",
+          "xfce4-settings-editor"}
 LONG, PIXELS = 1568, 1_150_000
 IDLE = 300
 # the home the system gives this user, not $HOME: another HOME is not another desktop
