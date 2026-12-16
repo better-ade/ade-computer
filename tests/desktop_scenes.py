@@ -419,6 +419,10 @@ def scene_shells():
     # the shortcut editor shown inside the Settings Manager's window, as a click on its Keyboard icon shows it
     # (-d or --dialog takes the name of the dialog's .desktop file)
     launch["keyboard in the settings manager"] = "xfce4-settings-manager --dialog=xfce-keyboard-settings"
+    # PC24: "Choose Preferred Application", as the panel's Mail Reader opens it when the mail reader is not installed
+    # (the menu's exo-open --launch MailReader starts this); a command chosen there is kept in helpers.rc
+    launch["choose preferred application"] = "xfce4-mime-helper --launch MailReader"
+    helpers = "/home/ade/.config/xfce4/helpers.rc"
     # the Run dialog's shortcut with keys after it (a review's live run): refused before anything is sent
     spot = background(x11, size)
     if not spot:
@@ -441,6 +445,7 @@ def scene_shells():
         c.close()
     for i, (what, cmd) in enumerate(launch.items()):
         before = {w["id"] for w in x11.windows()}
+        kept = open(helpers).read() if os.path.exists(helpers) else None
         subprocess.Popen(["sh", "-c", f"exec {cmd}"], env=X, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         new = None
@@ -463,6 +468,10 @@ def scene_shells():
                 time.sleep(0.5)
             say("xfce4-keyboard-settings" in inside, "no_command_windows",
                 f"{what}: the shortcut editor is inside the Settings Manager's window (it holds {inside or 'nothing'})")
+        if what == "choose preferred application":
+            got = next((w for w in x11.windows() if w["id"] == new[0]["id"]), {})
+            say(got.get("app") == "xfce4-mime-helper" and got.get("title") == "Choose Preferred Application",
+                "no_command_windows", f"{what}: the window is open ({got.get('app')}: {got.get('title')!r})")
         activate(wid)
         name = x11.focused_app()[0]
         x0, y0, w, h = geometry(wid)
@@ -478,6 +487,10 @@ def scene_shells():
             say(err and "Bash" in text and pointer() == at, "no_command_windows", f"{what} is {name}: {tool} naming it: {text}")
         time.sleep(1)
         say(not os.path.exists(mark), "no_command_windows", f"{what}: nothing typed reached it")
+        if what == "choose preferred application":
+            now = open(helpers).read() if os.path.exists(helpers) else None
+            say(now == kept, "no_command_windows", f"{what}: {helpers} is unchanged "
+                f"({'still absent' if kept is None else 'as before'}; now {'absent' if now is None else repr(now)})")
         c.close()
 
 

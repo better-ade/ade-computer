@@ -250,9 +250,10 @@ def _():
 
 @test("no_command_windows")
 def _():
-    # PC23: the settings windows that take a command, each by program and class, by program alone and by class alone
+    # PC23, PC24: the settings windows that take a command, each by program and class, by program alone and by class
+    # alone
     settings = [(n, c) for p in ("xfce4-mime-settings", "xfce4-session-settings", "xfce4-settings-manager",
-                                 "xfce4-settings-editor")
+                                 "xfce4-settings-editor", "xfce4-mime-helper")
                 for n, c in ((p, (p, p.capitalize())), (p, ()), ("python3.12", (p, p.capitalize())))]
     for app, classes in [("xfce4-terminal", ("xfce4-terminal", "Xfce4-terminal")), ("better-terminal", ()),
                          ("codium", ("vscodium", "VSCodium")), ("putty", ("putty", "Putty")),
