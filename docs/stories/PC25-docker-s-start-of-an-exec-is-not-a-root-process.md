@@ -1,6 +1,6 @@
 # PC25: docker's start of an exec is not counted as a root process
 
-Status: **approved** (the owner, 2026-12-16: "yes please" to writing and building this fix).
+Status: **Done (2026-12-16, the reviewer's gate on f08c67d)**
 Risk: **medium** (tests only, but it narrows the check that no process in the computer runs as root).
 Verification: `bash tests/run.sh`. CI's `pull_request` run builds the image (`ADE_COMPUTER_IMAGE_TESTS=1`, amd64).
 After: 0.1.10 (#31, 344e9ec).
