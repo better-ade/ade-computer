@@ -331,6 +331,7 @@ install_desktop() {
   install -m 755 "$here/schedules.sh" /usr/local/bin/ade-computer-schedules
   install -m 755 "$here/terminal.sh" /usr/local/bin/ade-computer-terminal
   install -m 755 "$here/start-here.sh" /usr/local/bin/ade-computer-start-here
+  install -m 755 "$here/desktop-mcp.py" /usr/local/bin/ade-desktop-mcp
   install -d /usr/local/share/ade-computer && install -m 644 "$here/novnc-proxy.py" /usr/local/share/ade-computer/novnc-proxy.py
   entry xfce4-terminal "Terminal" "xfce4-terminal --working-directory=/home/ade" utilities-terminal "System;TerminalEmulator;"
   entry start-here "Start here" "xfce4-terminal --title=Start-here --working-directory=/home/ade --geometry=110x32+70+60 --command=/usr/local/bin/ade-computer-start-here" utilities-terminal "System;"

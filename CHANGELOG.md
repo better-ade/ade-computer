@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
+  hub turns it on (PC19).
+
 ## 0.1.9
 
 - The image is public on GitHub's registry, as `ghcr.io/better-ade/computer`: starting a computer needs no registry

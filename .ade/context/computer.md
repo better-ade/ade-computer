@@ -146,3 +146,40 @@ A driver's machine is installed with `image/install.sh --tools` (and `--desktop`
   trusted as whatever used the computer it came from.
 - **Driver additions:** `drv_save`, `drv_saved_exists`, `drv_images`, `drv_rmi`, and what `save` checks: `drv_mounts`,
   `drv_env`, `drv_diff` (a cloud driver's save must make the same promise: no home, no password, no login).
+
+## The desktop tool for agents (PC19)
+- **`ade-desktop-mcp`** (`/usr/local/bin`, from `image/desktop-mcp.py`): an MCP server over stdin and stdout, one JSON-RPC
+  message per line, as `ade`. Only in the image's container (`/etc/ade-computer-image`) and only on display `:1`,
+  whatever `DISPLAY` says; otherwise one line on stderr and exit 1. Nothing goes to stderr after the start.
+- **Tools:** `screenshot` (the whole desktop as a PNG, scaled to at most 1568 pixels on the long side and 1.15
+  megapixels: 1600x900 gives 1429x804), `zoom` (`x`, `y`, `width`, `height` of the last screenshot, returned at the
+  desktop's full size within the same limits), `windows` (app and title, topmost first), `click` (`button` left,
+  middle or right; `double`), `drag` (`to_x`, `to_y`), `scroll` (`direction` up, down, left, right; `amount` 1 to 20),
+  `type` (`text`), `key` (`keys`: X keysym names joined by `+`, combinations separated by spaces; never a code such as
+  `0x74`, `U0074` or a bare number, refused). Spots are pixels of the last screenshot. Every act carries `app`. A
+  `params` that is not an object is a JSON-RPC error -32602; the server keeps serving.
+- **An app's name** is the file name of the program that owns the window, as the X server knows it (XRes; a window's own
+  `_NET_WM_PID` only when XRes is missing): `atril`, `soffice.bin`, `xfdesktop`. A menu or popup counts as the app
+  that opened it. A window whose program cannot be told is `unknown` and refused.
+- **Four checks before every `click`, `drag`, `scroll`, `type` or `key`**, and checks 1 to 3 again before every part of
+  a `type` or `key` act (a refusal says why; one before the first part sends nothing, a later one says what was sent):
+  1. the act names its app, and the window at the spot (both ends of a drag), or with the keyboard, is that app's;
+  2. no window that can run commands: `xfce4-terminal`, `better-terminal`, `codium`/`vscodium`/`code`, `putty`,
+     `xfce4-appfinder` (the Run dialog), `xterm`, `exo-desktop-item-edit` (a launcher's command),
+     `xfce4-keyboard-settings` (a shortcut's command), by program or window class, even when named;
+  3. the person's hand wins: when the mouse has moved since the last screenshot, a new screenshot first;
+  4. one agent session at a time: `~/.local/state/ade-computer/desktop.lock` (0600: pid, last use, and the holder's
+     idle limit in seconds); another session's every tool is told the desktop is in use until the holder ends or has
+     been idle for the holder's limit, 5 minutes (`ADE_DESKTOP_IDLE` seconds, for tests). The home is the account's
+     (`pwd`), whatever `HOME` says.
+- **Typing:** each run of text goes to `xdotool type --file -` on stdin, never in a process's arguments; each line
+  break (`\n`, `\r` or `\r\n`) is pressed as Return and each `\t` as Tab, as its own checked part (xdotool 3.20160805
+  drops a newline). A part-way stop says how many characters, and how many Returns, went out. `key` runs one checked
+  combination per xdotool call (xdotool would read a command name in its arguments as a next command); a combination
+  holding ctrl, alt, super, meta or hyper must be the act's last, else the act is refused before anything is sent (a
+  shortcut can move the keyboard to a new window).
+- **Log:** `~/.local/state/ade-computer/desktop.log`, 0600: UTC time, tool, `app=` (control characters dropped, at most
+  40 characters), and the number of characters (type), keys (key) or the spot sent; refusals with their reason. Never
+  the text, nor any key the agent gave.
+- **Not a wall:** an app can start another program, a key can be a desktop shortcut, a yes to a wrong click is still a
+  click; the container stays the wall. Which sessions get the tool, and the prompts, are the hub's (V8).

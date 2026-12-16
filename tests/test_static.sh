@@ -393,6 +393,28 @@ languages_listed() { T=languages_listed; local f0="$FAILS" n p bad tools
   grep -q '^- \*\*Languages:\*\* .*Go.*Rust.*Java.*Python' README.md || fail "the README does not list the languages"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC19: the desktop tool for agents. Its three packages are Ubuntu's, in [desktop]; it is in the image as
+# ade-desktop-mcp; it imports Python's own modules and Pillow alone; the README says what it is and what it sees, and the
+# context store has its name, its tools and its four checks.
+desktop_tool_listed() { T=desktop_tool_listed; local f0="$FAILS" n bad C=.ade/context/computer.md
+  for n in xdotool scrot python3-pil; do
+    sed -n '/^# \[desktop\]$/,$p' "$P" | grep -qx "$n" || fail "$n is not in the [desktop] section of packages.txt"; done
+  [ -f image/desktop-mcp.py ] || { fail "image/desktop-mcp.py is missing"; return; }
+  grep -Eq '^COPY .* desktop-mcp\.py .*/usr/local/lib/ade-computer/$' "$D" || fail "the Dockerfile does not copy desktop-mcp.py"
+  sed -n '/^install_desktop()/,/^}/p' "$I" | grep -qF 'install -m 755 "$here/desktop-mcp.py" /usr/local/bin/ade-desktop-mcp' ||
+    fail "install_desktop does not install ade-desktop-mcp"
+  head -1 image/desktop-mcp.py | grep -qx '#!/usr/bin/python3 -I' || fail "ade-desktop-mcp does not run Ubuntu's python3 in isolated mode"
+  bad="$(grep -Eo '^ *(import [a-z0-9_., ]+|from [a-zA-Z_.]+ import)' image/desktop-mcp.py | sed -E 's/^ *(import|from) //; s/ import$//' |
+    tr ', ' '\n\n' | grep -v '^$' | grep -Evx 'base64|ctypes|ctypes\.util|datetime|fcntl|io|json|math|os|pwd|subprocess|sys|tempfile|time|PIL|PIL\.Image' || true)"
+  [ -z "$bad" ] || fail "ade-desktop-mcp imports more than Python's own modules and Pillow: $(echo $bad)"
+  sed -n '/^### The desktop tool for agents/,/^##/p' README.md | grep -q 'ade-desktop-mcp' &&
+    sed -n '/^### The desktop tool for agents/,/^##/p' README.md | grep -qi 'sees the whole desktop' || fail "the README has no section on ade-desktop-mcp and what it sees"
+  [ -f "$C" ] || { fail "$C is missing"; return; }
+  grep -q 'ade-desktop-mcp' "$C" || fail "$C does not name ade-desktop-mcp"
+  for n in screenshot zoom windows click drag scroll type key; do grep -q "\`$n\`" "$C" || fail "$C does not list the tool $n"; done
+  for n in 'names its app' 'run commands' 'mouse has moved' 'one agent session at a time'; do grep -qi "$n" "$C" || fail "$C does not have the check: $n"; done
+  [ "$FAILS" = "$f0" ] && pass; }
+
 # PC22: the README starts with how to pull the published image and start a computer from it, with no sign-in.
 quick_start() { T=quick_start; local f0="$FAILS" VER q
   VER="$(tr -d ' \n' < VERSION)"
@@ -408,5 +430,5 @@ quick_start() { T=quick_start; local f0="$FAILS" VER q
   [ "$FAILS" = "$f0" ] && pass; }
 
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
-pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start
+pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
 [ "$FAILS" = 0 ] && echo ok
