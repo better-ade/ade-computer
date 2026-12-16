@@ -294,9 +294,10 @@ image_user_and_home() { T=image_user_and_home; local f0="$FAILS" d="ade-computer
   [ "$(docker exec "$d" id -u)" = 1000 ] && [ "$(docker exec "$d" id -un)" = ade ] || fail "docker exec does not run as ade (1000)"
   # Claude Code's download is root's (install.sh --claude, through sudo), once; after it every process is ade's
   claude_here "$d" 300 || fail "Claude Code did not arrive: $(docker exec "$d" tail -3 /tmp/ade-computer/claude.log 2>&1)"; sleep 3
-  bad="$(docker exec "$d" ps -eo uid=,comm= | awk '$1 != 1000')"; [ -z "$bad" ] || fail "processes not of ade: $bad"
-  bad="$(docker top "$d" -eo pid,uid 2>&1)" || fail "docker top failed: $bad"
-  [ "$(printf '%s\n' "$bad" | awk 'NR > 1 && $2 != 1000' | wc -l | tr -d ' ')" = 0 ] || fail "docker top shows a process that is not uid 1000: $bad"
+  # (docker's own start of an exec, runc:[...], is root for a moment: tests/not_ade.awk leaves it out, PC25)
+  bad="$(docker exec "$d" ps -eo uid=,comm= | awk -f tests/not_ade.awk)"; [ -z "$bad" ] || fail "processes not of ade: $bad"
+  bad="$(docker top "$d" -eo pid,uid,comm 2>&1)" || fail "docker top failed: $bad"
+  [ "$(printf '%s\n' "$bad" | awk 'NR > 1 { print $2, $3 }' | awk -f tests/not_ade.awk | wc -l | tr -d ' ')" = 0 ] || fail "docker top shows a process that is not uid 1000: $bad"
   # the home survives docker rm: a new computer on the same volume finds it, and its desktop comes up on it
   docker exec "$d" sh -c 'echo kept-across-rm > /home/ade/Project/kept.txt' || fail "cannot write in the home"
   docker rm -f "$d" > /dev/null

@@ -435,6 +435,16 @@ quick_start() { T=quick_start; local f0="$FAILS" VER q
   ! grep -qi 'repo is private' README.md || fail "the README still says the repo is private"
   [ "$FAILS" = "$f0" ] && pass; }
 
+not_ade_filter() { T=not_ade_filter; local f0="$FAILS" out n
+  # PC25: the check that every process is ade's (test_image.sh, image_user_and_home) leaves out docker's own start of
+  # an exec, runc:[...], and nothing else
+  out="$(printf '%s\n' '1000 bash' '0 runc:[2:INIT]' '0 runc:[1:CHILD]' '0 sshd' '1001 node' '0 runc' | awk -f tests/not_ade.awk)"
+  [ "$out" = "$(printf '%s\n' '0 sshd' '1001 node' '0 runc')" ] || fail "tests/not_ade.awk printed: $out"
+  n="$(grep -c 'awk -f tests/not_ade.awk' tests/test_image.sh)"
+  [ "$n" = 2 ] || fail "test_image.sh uses tests/not_ade.awk $n times, not 2 (ps and docker top)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
+not_ade_filter
 [ "$FAILS" = 0 ] && echo ok
