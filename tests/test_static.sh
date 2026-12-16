@@ -413,10 +413,11 @@ desktop_tool_listed() { T=desktop_tool_listed; local f0="$FAILS" n bad C=.ade/co
   grep -q 'ade-desktop-mcp' "$C" || fail "$C does not name ade-desktop-mcp"
   for n in screenshot zoom windows click drag scroll type key; do grep -q "\`$n\`" "$C" || fail "$C does not list the tool $n"; done
   for n in 'names its app' 'run commands' 'mouse has moved' 'one agent session at a time'; do grep -qi "$n" "$C" || fail "$C does not have the check: $n"; done
-  # PC23: the settings windows that take a command are named where the windows that run commands are
-  for n in xfce4-mime-settings xfce4-session-settings xfce4-settings-manager xfce4-settings-editor; do
+  # PC23, PC24: the settings windows that take a command are named where the windows that run commands are
+  for n in xfce4-mime-settings xfce4-session-settings xfce4-settings-manager xfce4-settings-editor xfce4-mime-helper; do
     grep -q "\`$n\`" "$C" || fail "$C does not name the window $n"; done
-  for n in 'Default Applications' 'Session and Startup' 'the Settings Manager' 'the Settings Editor'; do
+  for n in 'Default Applications' 'Choose Preferred Application' 'Session and Startup' 'the Settings Manager' \
+    'the Settings Editor'; do
     sed -n '/^### The desktop tool for agents/,/^##/p' README.md | tr '\n' ' ' | grep -q "$n" || fail "the README's desktop tool section does not name $n"; done
   [ "$FAILS" = "$f0" ] && pass; }
 

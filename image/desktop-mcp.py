@@ -29,11 +29,12 @@ XDOTOOL, SCROT = "/usr/bin/xdotool", "/usr/bin/scrot"
 # the programs whose windows run commands, by their program's name or their window's class (lower case)
 # (exo-desktop-item-edit: a launcher's command; xfce4-keyboard-settings: a shortcut's command; xfce4-mime-settings:
 # an app's command; xfce4-session-settings: an autostart command; xfce4-settings-manager: those dialogs in its own
-# window; xfce4-settings-editor: any setting, a shortcut's command too)
+# window; xfce4-settings-editor: any setting, a shortcut's command too; xfce4-mime-helper: "Choose Preferred
+# Application", an app's command, run at once)
 SHELLS = {"xfce4-terminal", "better-terminal", "codium", "vscodium", "code", "putty", "xfce4-appfinder",
           "xterm", "uxterm", "gnome-terminal-server", "x-terminal-emulator", "exo-desktop-item-edit",
           "xfce4-keyboard-settings", "xfce4-mime-settings", "xfce4-session-settings", "xfce4-settings-manager",
-          "xfce4-settings-editor"}
+          "xfce4-settings-editor", "xfce4-mime-helper"}
 LONG, PIXELS = 1568, 1_150_000
 IDLE = 300
 # the home the system gives this user, not $HOME: another HOME is not another desktop

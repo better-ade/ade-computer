@@ -168,7 +168,8 @@ A driver's machine is installed with `image/install.sh --tools` (and `--desktop`
      `xfce4-appfinder` (the Run dialog), `xterm`, `exo-desktop-item-edit` (a launcher's command),
      `xfce4-keyboard-settings` (a shortcut's command), `xfce4-mime-settings` (an app's command),
      `xfce4-session-settings` (an autostart command), `xfce4-settings-manager` (those dialogs in its own window),
-     `xfce4-settings-editor` (any setting), by program or window class, even when named;
+     `xfce4-settings-editor` (any setting), `xfce4-mime-helper` ("Choose Preferred Application", an app's command),
+     by program or window class, even when named;
   3. the person's hand wins: when the mouse has moved since the last screenshot, a new screenshot first;
   4. one agent session at a time: `~/.local/state/ade-computer/desktop.lock` (0600: pid, last use, and the holder's
      idle limit in seconds); another session's every tool is told the desktop is in use until the holder ends or has

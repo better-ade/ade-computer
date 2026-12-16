@@ -6,6 +6,8 @@
   hub turns it on (PC19).
 - `ade-desktop-mcp` also refuses Default Applications, Session and Startup, the Settings Manager and the Settings
   Editor: each can set a command (PC23).
+- `ade-desktop-mcp` also refuses "Choose Preferred Application" (`xfce4-mime-helper`), which runs the command it is
+  given at once (PC24).
 
 ## 0.1.9
 
