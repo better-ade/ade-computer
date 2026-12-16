@@ -170,7 +170,7 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
 ADE_CLI_VERSION 0.2.24
 CLAUDE_VERSION 2.1.332
 ADE_TERMINAL_VERSION 0.41.0
-ADE_COMPUTER_VERSION 0.1.9
+ADE_COMPUTER_VERSION 0.1.10
 VSCODIUM_VERSION 1.143.17232
 EOF
   # PC18: the browser's version is Chromium's four numbers and the build's own, and it is at least PC18's Chromium

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10
 
 - `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
   hub turns it on (PC19).
