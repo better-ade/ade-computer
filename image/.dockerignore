@@ -1,0 +1,4 @@
+# Not sent to a builder (docker build image/, or Fly's builder from fly machine run . in image/): Python's byte-code
+# caches, which a test run of desktop-mcp.py leaves here. Nothing else: the Dockerfile copies the rest by name.
+__pycache__/
+*.pyc

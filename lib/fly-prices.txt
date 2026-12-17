@@ -1,0 +1,35 @@
+# Fly.io's prices, as its pricing page stated them on the day PC4 was built. The one place they are kept:
+# bin/ade-computer prints them before `up --on fly` creates anything, and never fetches prices itself.
+# Lines: `date`, `page`, `rate <name> <USD>` (the page's own calculator), `markup <region> <factor>` (its region
+# table), and `text <line>` (printed as it is). Update all of them together, from the page, with the new date.
+date 2026-11-22
+page https://fly.io/docs/about/pricing/
+rate shared_vcpu_second 0.0000008465
+rate performance_vcpu_second 0.000012732
+rate shared_ram_included_gb_per_vcpu 0.25
+rate performance_ram_included_gb_per_vcpu 2
+rate ram_gb_second 0.000002316
+rate rootfs_gb_month 0.15
+rate volume_gb_month 0.15
+markup ams 1.038461538
+markup iad 1
+markup ord 1.25
+markup dfw 1.25
+markup fra 1.153846154
+markup jnb 1.302884615
+markup lhr 1.134615385
+markup lax 1.199519231
+markup cdg 1.134615385
+markup sjc 1.192307692
+markup gru 1.615384615
+markup ewr 1
+markup sin 1.269230769
+markup arn 1.038461538
+markup syd 1.269230769
+markup nrt 1.307692308
+markup yyz 1.115384615
+text the page's table (iad, ewr): shared-cpu-2x with 2GB $13.39/month, additional RAM $6.00/GB/month, performance-2x with 4GB $66.00/month
+text a stopped Machine: $0.15/GB/month of its root filesystem (this image, 0.1.10 on amd64, is about 5.3 GB unpacked on 2026-12-17: about $0.80/month)
+text a volume: $0.15/GB/month of its size, running, stopped or detached; scheduled snapshots are off
+text building the image on Fly's builders and keeping it in Fly's registry: no charge on that day
+text outbound data: $0.02/GB from North America and Europe; no public address is allocated, so none is billed

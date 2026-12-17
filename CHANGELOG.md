@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- Computers on Fly.io (PC4): `up <name> --on fly` makes a Fly app, Machine and home volume in the organisation and
+  region the owner names (`ADE_COMPUTER_FLY_ORG`, `ADE_COMPUTER_FLY_REGION`), with no public address, after saying
+  what it creates and what Fly charges (`lib/fly-prices.txt`, 2026-11-22) and asking; `list`, `open` (a tunnel on
+  127.0.0.1), `shell`, `stop` and `rm` work for it. The password reaches the Machine as a file through a Fly secret
+  sent on standard input. The Fly driver is `lib/ade-computer-fly.sh`, loaded only for a computer on Fly.
+  After review: each app on its own private network; `rm` deletes only this computer's own app and Machines whose
+  metadata name it; a failed `up` stops its Machine; every `up` checks for an address and the health; `up` of a
+  stopped computer shows the price and asks; the tunnel ends with `open` however it ends; `--image` only from
+  `registry.fly.io`; an interrupted `up` stops its Machine; `up` says who can reach the desktop; noVNC on Fly takes
+  the tunnel's origins (ports 6180 to 6279). Fix round 4: a second `rm` finishes one that stopped part way (a Machine
+  or volume Fly no longer has counts as deleted); a second `up` of a name whose `up` is still running is refused
+  before its question; the Machine gets the host's time zone (`TZ`); `image/.dockerignore` keeps Python's caches out
+  of the build. Fix round 5: the record keeps the Fly account that made the computer (`account`, what
+  `fly auth whoami` prints); when Fly says the app does not exist, `rm` forgets the record only if that account is the
+  one signed in, else it deletes nothing, keeps the record and says which account to sign in to; `up` stops before
+  making anything when `fly auth whoami` does not print an email address, and an empty answer counts as not signed
+  in. Fix round 6: `rm` never forgets a made computer's record by itself: when Fly says the app does not exist, it
+  deletes nothing, keeps the record and says which account to sign in to; `rm <name> --forget` removes only the local
+  record, after a yes, deleting nothing at Fly, and is refused when Fly has the app. `up` reads `fly auth whoami`
+  again after the yes and stops, making nothing, if the account changed while it asked.
+
 ## 0.1.10
 
 - `ade-desktop-mcp`: agents can see and use the desktop, with four checks before each act. No agent has it until a
