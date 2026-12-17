@@ -2,10 +2,11 @@
 # bin/ade-computer sources it only for a computer on Fly (`up <name> --on fly`, or a name whose local record says
 # fly); without one, nothing here is loaded and `fly` is never run. Bash 3.2; no eval.
 # What it does: one Fly app per computer (ade-computer-<name>-<6 hex>) in ADE_COMPUTER_FLY_ORG, one Machine and one
-# volume (ade_home at /home/ade) in ADE_COMPUTER_FLY_REGION, the image built by Fly's builder from image/ (or
-# --image), no public address, the desktop through `fly proxy` on 127.0.0.1 only. The owner signs in to Fly.io
-# themselves; this driver never reads, prints or stores a token. Every name, region, size and id is checked against
-# a tight pattern before `fly` sees it, and reaches it as --flag=value or after --, never as an option of its own.
+# volume (ade_home at /home/ade) in ADE_COMPUTER_FLY_REGION, the released image ghcr.io/better-ade/computer:<VERSION>
+# that Fly downloads (or --image; or, with --build, the image Fly's builder builds from image/), no public address,
+# the desktop through `fly proxy` on 127.0.0.1 only. The owner signs in to Fly.io themselves; this driver never reads,
+# prints or stores a token. Every name, region, size and id is checked against a tight pattern before `fly` sees it,
+# and reaches it as --flag=value or after --, never as an option of its own.
 
 FLY_CMD="${ADE_COMPUTER_FLY:-}"
 if [ -z "$FLY_CMD" ]; then if command -v fly > /dev/null 2>&1; then FLY_CMD=fly; else FLY_CMD=flyctl; fi; fi
@@ -28,7 +29,8 @@ FLY_RE_REGION='^[a-z]{3}$'
 FLY_RE_APP='^ade-computer-[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?-[0-9a-f]{6}$'
 FLY_RE_MACHINE='^[0-9a-f]{8,20}$'
 FLY_RE_VOLUME='^vol_[a-z0-9]{4,40}$'
-FLY_RE_IMAGE='^registry\.fly\.io/[a-z0-9][a-z0-9._/:@-]{0,237}$'
+# an image on Fly: one in Fly's registry, or the released image on ghcr.io by version or digest (PC26), nothing else
+FLY_RE_IMAGE='^(registry\.fly\.io/[a-z0-9][a-z0-9._/:@-]{0,237}|ghcr\.io/better-ade/computer(:[0-9]+\.[0-9]+\.[0-9]+|@sha256:[0-9a-f]{64}))$'
 # the Fly account (what fly auth whoami prints: the email address it is signed in as): never given to fly; recorded
 # by up (after a second read that must agree), named in rm's messages; no space, quote, = or control character, so it
 # is one key=value line
@@ -263,8 +265,14 @@ fly_interrupted() { local id app t; fly_stopping "$1"; app="$(fly_get "$1" app)"
   fly_fail_stop "$1" "up was interrupted" "$id"; }
 
 # --- up -----------------------------------------------------------------------------------------------------------
-# fly_up <name> <cpus> <memory as given> <image or ""> <cpu kind> <home GB> <yes 0|1> <other options 0|1>
-fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc i tz taken
+# fly_released_image: the image a new computer on Fly runs with no --image, this launcher's release on ghcr.io (the
+# release never replaces a published version); refused, before anything is made, when VERSION is missing or not x.y.z
+fly_released_image() { fly_valid '^[0-9]+\.[0-9]+\.[0-9]+$' "${VERSION:-}" ||
+    die 2 "up --on fly runs the released image ghcr.io/better-ade/computer:<VERSION>, and this launcher's VERSION ('$(clean "${VERSION:-}")') is not x.y.z: --build has Fly's builder build image/, or --image names the image to run"
+  printf 'ghcr.io/better-ade/computer:%s' "$VERSION"; }
+# fly_up <name> <cpus> <memory as given> <image or ""> <cpu kind> <home GB> <yes 0|1> <other options 0|1> <build 0|1>
+# (no image and no build: the released image)
+fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" build="${9:-0}" mb app org region out vol id price a rc i tz taken
   fly_name_ok "$n" || die 2 "--on fly: a Fly computer's name is 1 to 31 of a-z, 0-9 and -, not ending in - and without --: '$n' is not"
   [ -f "$(fly_rec "$n")" ] && { fly_up_again "$n" "$opts" "$yes"; return; }
   fly_valid '^(shared|performance)$' "$kind" || die 2 "--cpu-kind: shared or performance, not '$kind'"
@@ -276,7 +284,9 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   if [ "$kind" = shared ]; then [ "$mb" -ge $((cpus * 256)) ] && [ "$mb" -le $((cpus * 2048)) ] || die 2 "--memory on Fly: $cpus shared CPUs take $((cpus * 256))m to $((cpus * 2048))m, not '$mem'"
   else [ "$mb" -ge $((cpus * 2048)) ] && [ "$mb" -le $((cpus * 8192)) ] || die 2 "--memory on Fly: $cpus performance CPUs take $((cpus * 2048))m to $((cpus * 8192))m, not '$mem'"; fi
   fly_valid '^[1-9][0-9]{0,2}$' "$gb" && [ "$gb" -le 500 ] || die 2 "--home-size: the home volume's size in GB, 1 to 500, not '$gb'"
-  [ -z "$img" ] || fly_valid "$FLY_RE_IMAGE" "$img" || die 2 "--image on Fly: an image in Fly's registry, registry.fly.io/<an app of your organisation>:<tag>, not '$img'"
+  if [ "$build" = 1 ]; then [ -z "$img" ] || die 2 "up --on fly: --build and --image are one or the other"
+  else [ -n "$img" ] || img="$(fly_released_image)" || exit 2
+    fly_valid "$FLY_RE_IMAGE" "$img" || die 2 "--image on Fly: ghcr.io/better-ade/computer:<x.y.z> or ghcr.io/better-ade/computer@sha256:<64 hex>, or an image in Fly's registry, registry.fly.io/<an app of your organisation>:<tag>; not '$(clean "$img")'"; fi
   org="${ADE_COMPUTER_FLY_ORG:-}"; region="${ADE_COMPUTER_FLY_REGION:-}"
   [ -n "$org" ] || die 2 "--on fly: name your Fly.io organisation once: export ADE_COMPUTER_FLY_ORG=<its slug> (fly orgs list shows it)"
   fly_valid "$FLY_RE_ORG" "$org" || die 2 "ADE_COMPUTER_FLY_ORG: an organisation slug is 1 to 63 of a-z, 0-9 and -, not '$org'"
@@ -285,7 +295,7 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   taken="$n is already a computer on this machine, or another up of it is running (ade-computer list); use another name for Fly"
   [ ! -e "$(pwdir "$n")" ] || die 2 "$taken"
   # a Docker computer of that name whose folder was removed (only asked when Docker answers here)
-  if command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; then
+  if docker_answers; then
     [ -z "$(drv_state "$n")" ] && ! drv_home_exists "$n" || die 2 "$n is already a computer on this machine (its container or home volume is there); use another name for Fly"; fi
   fly_ready
   # the account is recorded (rm names it), so it must be one record line: else up stops here, before anything is made
@@ -300,7 +310,8 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   price="$(fly_monthly "$kind" "$cpus" "$mb" "$region")"
   say "up $n --on fly creates, at Fly.io, in the organisation $org and the region $region:"
   echo "  the app      $app (no public address: no IP, no public service)"
-  echo "  a Machine    $kind, $cpus CPUs, $mb MB, from $([ -n "$img" ] && echo "$img" || echo "this repo's image/, built by Fly's builder")"
+  if [ "$build" = 1 ]; then echo "  a Machine    $kind, $cpus CPUs, $mb MB, from this repo's image/, built by Fly's builder"
+  else echo "  a Machine    $kind, $cpus CPUs, $mb MB, from $img (Fly downloads it; nothing is built)"; fi
   echo "  a volume     $FLY_VOLUME, $gb GB, the home at /home/ade"
   echo "  who reaches  its desktop: the members of $org and its tokens (fly proxy, fly ssh), with the desktop password, of"
   echo "               which VNC checks only the first 8 characters; no other app (its own private network), nothing public"
@@ -329,14 +340,15 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   [ -n "$vol" ] || vol="$(fly_volume_ids "$app" | head -1)"
   [ -n "$vol" ] || fly_half "$n" "fly made no volume id known"
   fly_set "$n" volume "$vol"; fly_mark "$n" volume
-  say "making the Machine$([ -n "$img" ] || echo "; Fly's builder builds the image first (the first time takes a while)")"
+  if [ "$build" = 1 ]; then say "making the Machine; Fly's builder builds the image first (the first time takes a while)"
+  else say "making the Machine; Fly downloads $img first (the first time takes a while)"; fi
   fly_guard "$n"
   a=(machine run --app="$app" --region="$region" --name="$app" --vm-cpu-kind="$kind" --vm-cpus="$cpus" --vm-memory="$mb"
     --volume="$FLY_VOLUME:/home/ade" --file-secret="$FLY_PW=$FLY_SECRET" --env="ADE_COMPUTER_PASSWORD_FILE=$FLY_PW"
     --restart=on-failure --metadata="ade_computer=$n")
   tz="$(time_zone)"; [ -z "$tz" ] || a+=(--env="TZ=$tz")
-  if [ -n "$img" ]; then "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null
-  else ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null ); fi
+  if [ "$build" = 1 ]; then ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null )
+  else "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null; fi
   rc=$?
   # a listing that fails right after the Machine is made is asked again before up gives up on it
   id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | head -1)"; i=$((i + 1)); done

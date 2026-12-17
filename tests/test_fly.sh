@@ -79,6 +79,12 @@ ncalls() { calls | grep -c -- "$1" | tr -d ' '; }
 made() { calls | grep -E '^(apps create|secrets import|volumes create|machine run|ips allocate)' ; }
 app_of() { sed -n 's/^app=//p' "$HOME/.config/ade/computers/$1/fly"; }
 up_fly() { ac up "$1" --on fly --yes "${@:2}"; }
+# docker_left: the processes of the fake docker's hung `info` (tests/fake/docker, hang) still there after at most 2 s
+docker_left() { local i=0 p left
+  while :; do left=""
+    for p in $(cat "$FAKE_DOCKER_DIR/hang.pids" 2> /dev/null); do ! kill -0 "$p" 2> /dev/null || left="$left $p"; done
+    [ -n "$left" ] && [ "$i" -lt 20 ] || break; sleep 0.1; i=$((i + 1)); done
+  printf '%s' "$left"; }
 
 fly_off_by_default() { T=fly_off_by_default; local f0="$FAILS" out
   fresh off
@@ -592,7 +598,7 @@ fly_time_zone() { T=fly_time_zone; local f0="$FAILS"
   calls | grep '^machine run' | grep -q -- '--env=TZ' && fail "a time zone is passed when none is known: $(calls | grep '^machine run' | cut -c1-400)"
   [ "$FAILS" = "$f0" ] && pass; }
 
-fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
+fly_hostile() { T=fly_hostile; local f0="$FAILS" v f d
   fresh hostile
   for v in "-x" "--app=evil" "a b" "\$(x)" "web;rm" "WEB" "wéb" "$(printf 'a\nb')" "$(printf 'a\tb')" "$(printf 'a\rb')"; do
     ac up "$v" --on fly --yes; [ "$RC" = 2 ] || fail "the name '$v' is not refused (exit $RC)"; done
@@ -627,6 +633,95 @@ fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
     : > "$FAKE_FLY_DIR/calls"; ac up img --on fly --yes --image "$v"; [ "$RC" = 2 ] && [ -z "$(made)" ] || fail "--image $v is not refused on Fly"; done
   ac up img --on fly --yes --image registry.fly.io/ade-computer-base:v1
   calls | grep '^machine run' | grep -q -- ' -- registry.fly.io/ade-computer-base:v1 /bin/bash -c ' || fail "--image is not passed after --: $(calls | grep '^machine run' | cut -c1-200)"
+  # PC26 AC4: or the released image on ghcr.io, by version or by digest; nothing else on ghcr.io and no other registry,
+  # refused before fly is called
+  d="$(printf '%064d' 0 | tr 0 a)"
+  for v in ghcr.io/better-ade/computer:latest ghcr.io/better-ade/computer ghcr.io/better-ade/computer: ghcr.io/better-ade/computer:0.1 \
+           ghcr.io/better-ade/computer:0.1.11-rc1 ghcr.io/better-ade/computer:v0.1.11 ghcr.io/better-ade/computer:0.1.11.1 \
+           "ghcr.io/better-ade/computer@sha256:${d%?}" "ghcr.io/better-ade/computer@sha256:${d}a" "ghcr.io/better-ade/computer@sha256:$(printf '%064d' 0 | tr 0 A)" \
+           "ghcr.io/better-ade/computer:0.1.11@sha256:$d" ghcr.io/better-ade/computer-evil:0.1.11 ghcr.io/better-ade/computerx:0.1.11 \
+           ghcr.io/better-ade/other:0.1.11 ghcr.io/better-ade/computer/x:0.1.11 ghcr.io/evil/computer:0.1.11 ghcr.io/better-ade/computer:0.1.11/x \
+           GHCR.IO/better-ade/computer:0.1.11 docker.io/better-ade/computer:0.1.11 better-ade/computer:0.1.11 ghcr.io.evil.example/better-ade/computer:0.1.11 \
+           quay.io/better-ade/computer:0.1.11 "ghcr.io/better-ade/computer:0.1.11 --app=x" "$(printf 'ghcr.io/better-ade/computer:0.1.11\nx')" \
+           "$(printf 'x\nghcr.io/better-ade/computer:0.1.11')" "$(printf 'ghcr.io/better-ade/computer:0.1.11\r')" -ghcr.io/better-ade/computer:0.1.11; do
+    : > "$FAKE_FLY_DIR/calls"; ac up gh1 --on fly --yes --image "$v"
+    [ "$RC" = 2 ] && [ -z "$(calls)" ] && [ ! -e "$HOME/.config/ade/computers/gh1" ] || fail "--image '$v' is not refused on Fly before fly is called (exit $RC)"; done
+  ac up gh2 --on fly --yes --image ghcr.io/better-ade/computer:0.1.9
+  [ "$RC" = 0 ] && calls | grep '^machine run' | grep -q -- ' -- ghcr\.io/better-ade/computer:0\.1\.9 /bin/bash -c ' || fail "--image ghcr.io/better-ade/computer:0.1.9 is not run: exit $RC, $ERR"
+  ac up gh3 --on fly --yes --image "ghcr.io/better-ade/computer@sha256:$d"
+  [ "$RC" = 0 ] && calls | grep '^machine run' | grep -q -- " -- ghcr\\.io/better-ade/computer@sha256:$d /bin/bash -c " || fail "a digest of ghcr.io/better-ade/computer is not run: exit $RC, $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC26 AC1, AC2: with no --image, a new Fly computer runs this launcher's released image from ghcr.io, which Fly
+# downloads (nothing is built, fly never runs in image/), also when ADE_COMPUTER_IMAGE names a local image; a VERSION
+# that is missing or not x.y.z is refused before anything is made, naming --build and --image
+fly_released_image() { T=fly_released_image; local f0="$FAILS" img v c="$TMP/copy" L="$L"
+  img="ghcr.io/better-ade/computer:$(tr -d ' \n' < "$R/VERSION")"
+  fresh rel; ADE_COMPUTER_IMAGE=ade-computer:dev up_fly web
+  [ "$RC" = 0 ] && calls | grep '^machine run' | grep -qF -- " -- $img /bin/bash -c " || fail "the Machine does not run $img: exit $RC, $(calls | grep '^machine run' | cut -c1-300)"
+  calls | grep '^machine run' | grep -q -- ' -- \. ' && fail "fly was asked to build image/"
+  grep -q '/image$' "$FAKE_FLY_DIR/cwds" && fail "fly was run in image/"
+  printf '%s\n' "$OUT" | grep -F -- "$img" | grep -q 'Fly downloads it; nothing is built' || fail "up does not say it runs $img, which Fly downloads: $OUT"
+  printf '%s\n%s\n' "$OUT" "$ERR" | grep -Eq "built by Fly's builder|builder builds" && fail "up says Fly's builder builds the image: $OUT $ERR"
+  # the question says so too, before anything is made
+  fresh rel2; at no up web --on fly
+  printf '%s\n' "$OUT" | grep -F -- "$img" | grep -q 'Fly downloads it; nothing is built' && printf '%s\n' "$OUT" | grep -q 'Type yes:' ||
+    fail "the question does not name $img and that Fly downloads it: $OUT"
+  [ -z "$(made)" ] || fail "a no made something: $(made)"
+  # a copy of the launcher whose VERSION is missing or not x.y.z: refused before fly is called or the name is taken
+  mkdir -p "$c/image"; cp -R "$R/bin" "$R/lib" "$c/"; L="$c/bin/ade-computer"
+  for v in none "" latest 0.1 0.1.11-rc1 v0.1.11 0.1.11.1 "0.1.11 x" --app=x 1.2.x "$(printf '0.1.11\r')" "$(printf '0.1.11\t')"; do
+    fresh relv; rm -f "$c/VERSION"; [ "$v" = none ] || printf '%s\n' "$v" > "$c/VERSION"
+    up_fly web
+    [ "$RC" = 2 ] && [ -z "$(calls)" ] && [ ! -e "$HOME/.config/ade/computers/web" ] || fail "VERSION '$v': up --on fly is not refused before anything is made (exit $RC, $(calls | head -2))"
+    printf '%s\n' "$ERR" | grep -q -- '--build' && printf '%s\n' "$ERR" | grep -q -- '--image' || fail "VERSION '$v': the refusal does not name --build and --image: $ERR"
+  done
+  # there, --image and --build still work
+  rm -f "$c/VERSION"; fresh relv2; up_fly web --image registry.fly.io/ade-computer-base:v1
+  [ "$RC" = 0 ] || fail "with no VERSION, up --on fly --image fails: exit $RC, $ERR"
+  up_fly web2 --build; [ "$RC" = 0 ] || fail "with no VERSION, up --on fly --build fails: exit $RC, $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC26 AC3: --build has Fly's builder build image/ (an image not released yet), as before PC26; with --image, or
+# without --on fly, it is refused before fly or docker is called
+fly_build_option() { T=fly_build_option; local f0="$FAILS" n a
+  fresh build; up_fly web --build
+  [ "$RC" = 0 ] && calls | grep '^machine run' | grep -q -- ' -- \. /bin/bash -c ' || fail "--build does not build image/: exit $RC, $(calls | grep '^machine run' | cut -c1-300)"
+  n="$(grep -n '^machine run' "$FAKE_FLY_DIR/calls" | head -1 | cut -d: -f1)"
+  [ -n "$n" ] && [ "$(sed -n "${n}p" "$FAKE_FLY_DIR/cwds")" -ef "$R/image" ] || fail "machine run . is not run in image/: $(sort -u "$FAKE_FLY_DIR/cwds")"
+  printf '%s\n' "$OUT" | grep -q "this repo's image/, built by Fly's builder" || fail "up --build does not say Fly's builder builds image/: $OUT"
+  fresh build2
+  for a in "--on fly --yes --build --image registry.fly.io/ade-computer-base:v1" "--on fly --yes --image ghcr.io/better-ade/computer:0.1.11 --build" \
+           "--build" "--build --yes" "--build --image ade-computer:dev"; do
+    # shellcheck disable=SC2086
+    ac up web $a; [ "$RC" = 2 ] || fail "up web $a is not refused (exit $RC)"; done
+  [ -z "$(calls)" ] && [ ! -s "$FAKE_DOCKER_DIR/calls" ] || fail "fly or docker was called for a refused --build: $(calls | head -2) $(head -2 "$FAKE_DOCKER_DIR/calls" 2> /dev/null)"
+  [ ! -e "$HOME/.config/ade/computers/web" ] || fail "a refused --build took the name"
+  # a computer already on Fly: --build without --on fly is refused too
+  up_fly web2; : > "$FAKE_FLY_DIR/calls"; ac up web2 --build
+  [ "$RC" = 2 ] && [ -z "$(calls)" ] || fail "up web2 --build (a Fly computer, no --on fly) is not refused: exit $RC, $(calls | head -2)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC26 AC5: a Docker that does not answer: list prints the computers on Fly and one line that Docker did not answer,
+# within the wait plus 3 s, and ends the docker it started
+docker_hangs_list() { T=docker_hangs_list; local f0="$FAILS" t
+  fresh hang; up_fly web; up_fly shop
+  : > "$FAKE_DOCKER_DIR/hang"; t=$SECONDS; ADE_COMPUTER_DOCKER_WAIT=1 ac list
+  [ $((SECONDS - t)) -le 3 ] || fail "list took $((SECONDS - t)) s with a hung Docker and a wait of 1 s"
+  [ "$RC" = 0 ] && printf '%s\n' "$OUT" | grep -q '^web ' && printf '%s\n' "$OUT" | grep -q '^shop ' || fail "with a hung Docker, list does not show the Fly computers: exit $RC, $OUT"
+  [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] && printf '%s\n' "$ERR" | grep -q 'Docker does not answer' || fail "list does not say in one line that Docker did not answer: $ERR"
+  [ -s "$FAKE_DOCKER_DIR/hang.pids" ] || fail "the fake docker did not hang"
+  [ -z "$(docker_left)" ] || fail "list left the hung docker running: $(docker_left)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC26 AC6: a Docker that does not answer: up --on fly goes on, as when Docker is not running (it cannot check for a
+# computer of that name on this machine, which it does only when Docker answers)
+docker_hangs_fly_up() { T=docker_hangs_fly_up; local f0="$FAILS" t
+  fresh hangup; : > "$FAKE_DOCKER_DIR/hang"; t=$SECONDS; ADE_COMPUTER_DOCKER_WAIT=1 up_fly web
+  [ $((SECONDS - t)) -le 6 ] || fail "up --on fly took $((SECONDS - t)) s with a hung Docker and a wait of 1 s"
+  [ "$RC" = 0 ] && [ "$(made | grep -c '^machine run')" = 1 ] || fail "with a hung Docker, up --on fly does not go on: exit $RC, $ERR"
+  [ -s "$FAKE_DOCKER_DIR/hang.pids" ] || fail "the fake docker did not hang"
+  [ -z "$(docker_left)" ] || fail "up left the hung docker running: $(docker_left)"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R/README.md"
@@ -647,4 +742,5 @@ fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R
 fly_off_by_default; fly_preflight; fly_asks_before_spending; fly_no_public_address; fly_password_not_in_argv
 fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_up_race; fly_rm_other_account
 fly_rm_forget; fly_up_account_switch; fly_time_zone; fly_hostile; fly_docs
+fly_released_image; fly_build_option; docker_hangs_list; docker_hangs_fly_up
 [ "$FAILS" = 0 ] && echo ok

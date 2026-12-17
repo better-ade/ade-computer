@@ -452,7 +452,39 @@ static_dockerignore() { T=static_dockerignore; local f0="$FAILS" f=image/.docker
     fail "$f does not leave out exactly __pycache__/ and *.pyc: $(grep -Ev '^[[:space:]]*(#|$)' "$f" | tr '\n' ' ')"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC26 AC8: bin/ and lib/ run `docker info` in one place only (docker_answers, which ends it after its time limit), and
+# ADE_COMPUTER_DOCKER_WAIT takes 1 to 120 (seconds; unset or empty: 10) and nothing else, refused before Docker is called
+docker_info_one_place() { T=docker_info_one_place; local f0="$FAILS" hits v t rc
+  hits="$(grep -rnE '(\$DOCKER"?|docker) +info([^a-z_-]|$)' bin lib | grep -Ev '^[^:]+:[0-9]+: *#')"
+  [ "$(printf '%s\n' "$hits" | grep -c .)" = 1 ] && printf '%s\n' "$hits" | grep -q 'DOCKER_PID=\$!' ||
+    fail "bin/ and lib/ run docker info elsewhere than in docker_answers: $hits"
+  t="$(mktemp -d "${TMPDIR:-/tmp}/ade-computer-static-XXXXXX")" || { fail "no temporary folder"; return; }
+  for v in 0 00 121 200 1000 -1 +5 05 010 1.5 1e2 0x10 10s abc " 5" "5 " "$(printf '5\n6')" "$(printf '5\r')" "$(printf '5\t')" 120.0 \
+           99999999999999999999 '$(id)' "١٠"; do
+    rm -rf "$t/d" "$t/err"; mkdir -p "$t/d"
+    ADE_COMPUTER_DOCKER_WAIT="$v" HOME="$t" FAKE_DOCKER_DIR="$t/d" ADE_COMPUTER_DOCKER="$PWD/tests/fake/docker" bin/ade-computer list > /dev/null 2> "$t/err" < /dev/null; rc=$?
+    [ "$rc" = 2 ] && [ "$(wc -l < "$t/err" | tr -d ' ')" = 1 ] && grep -q 'ADE_COMPUTER_DOCKER_WAIT' "$t/err" && [ ! -e "$t/d/calls" ] ||
+      fail "ADE_COMPUTER_DOCKER_WAIT='$v' is not refused before Docker is called: exit $rc, $(cat "$t/err")"; done
+  for v in 1 9 10 99 100 119 120 ""; do
+    rm -rf "$t/d"; mkdir -p "$t/d"
+    ADE_COMPUTER_DOCKER_WAIT="$v" HOME="$t" FAKE_DOCKER_DIR="$t/d" ADE_COMPUTER_DOCKER="$PWD/tests/fake/docker" bin/ade-computer list > /dev/null 2> "$t/err" < /dev/null; rc=$?
+    [ "$rc" = 0 ] && grep -q '^info $' "$t/d/calls" || fail "ADE_COMPUTER_DOCKER_WAIT='$v' is not taken: exit $rc, $(cat "$t/err")"; done
+  rm -rf "$t"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# PC26 AC9: the README and the contract say that Fly runs the released image from ghcr.io, what --build is for, and
+# what ADE_COMPUTER_DOCKER_WAIT does; neither says any more that Fly's builder builds the image unless asked
+docs_fly_image() { T=docs_fly_image; local f0="$FAILS" f t
+  for f in README.md .ade/context/computer.md; do t="$(tr '\n' ' ' < "$f" | tr -s ' ')"
+    printf '%s' "$t" | grep -Eq 'Fly runs the released image[^.]*`ghcr\.io/better-ade/computer:<version>`' || fail "$f does not say that Fly runs the released image from ghcr.io"
+    printf '%s' "$t" | grep -Eq '`--build`[^.]*Fly.s builder[^.]*`image/`' || fail "$f does not say what --build is for"
+    printf '%s' "$t" | grep -Eq '`ADE_COMPUTER_DOCKER_WAIT`[^.]*seconds[^.]*`docker info`' || fail "$f does not say what ADE_COMPUTER_DOCKER_WAIT does"
+    printf '%s' "$t" | grep -Eq 'The image is built by Fly.s builder|Fly.s builder builds the image|built by Fly.s builder from `image/` unless' &&
+      fail "$f still says Fly's builder builds the image unless asked"
+  done
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
-not_ade_filter; static_dockerignore
+not_ade_filter; static_dockerignore; docker_info_one_place; docs_fly_image
 [ "$FAILS" = 0 ] && echo ok

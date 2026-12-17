@@ -73,8 +73,9 @@ breaking change and needs a new major version.
 - **Commands:** `up <name> [--project <dir>] [--cpus N] [--memory SIZE] [--image REF]`, `list`, `open <name>`,
   `shell <name>`, `stop <name>`, `rm <name> [--keep-home] [--yes]`. `ade computer` in ade-cli will call this script.
 - **Exit codes:** 0 done; 1 Docker failed (or the computer did not turn healthy); 2 usage, or an input refused (name,
-  folder, option, `rm` without a terminal and without `--yes`); 3 Docker missing or not running (one line on stderr);
-  4 no such computer.
+  folder, option, `rm` without a terminal and without `--yes`); 3 Docker missing, not running, or not answering
+  within `ADE_COMPUTER_DOCKER_WAIT` seconds (one line on stderr; it says to start Docker, or to restart it); 4 no
+  such computer.
 - **Names:** a computer's name is `[a-z0-9][a-z0-9-]{0,30}`. Container `ade-computer-<name>`, home volume
   `ade-computer-<name>-home`, network `ade-computer-<name>-net` (made at `up`, labelled `ade-computer.name`, removed with
   the container), hostname `<name>`.
@@ -102,6 +103,13 @@ breaking change and needs a new major version.
   `/usr`, `/bin` or `/sbin`, or its path has a control character. A failed `docker run` leaves no container or network.
 - **Default image:** `ghcr.io/better-ade/computer:<VERSION of this repo>` (`ADE_COMPUTER_IMAGE` or `--image`
   change it; a local build: `--image ade-computer:dev`).
+- **Docker's time limit (PC26):** `ADE_COMPUTER_DOCKER_WAIT` is how many seconds the launcher waits for `docker info`
+  to answer: 1 to 120 (unset or empty: default 10); any other value is refused at start (exit 2) before Docker is
+  called. Every `docker info` of `bin/` and `lib/` is the one in `docker_answers`, which runs docker in a process
+  group of its own and, when the time has passed (or the launcher is interrupted), ends it with all it started: TERM,
+  then KILL a second later. A Docker that has not answered counts as not answering: local commands exit 3, `list`
+  lists the computers on Fly.io with one line on stderr, `up --on fly` goes on (it skips the check for a Docker
+  computer of that name, as when Docker is not running).
 - **Settings for tests and other callers:** `ADE_COMPUTER_DOCKER` (the docker command). Nothing in the environment can
   answer `rm`'s question: it is asked at `/dev/tty`, or `--yes` is given. Labels and paths are printed without control
   characters.
@@ -142,15 +150,23 @@ desktop).
   `ADE_COMPUTER_FLY_REGION` (`[a-z]{3}`), named once by the owner, never guessed; `ADE_COMPUTER_FLY` (the fly command;
   default `fly`, else `flyctl`). Every value is checked with `LC_ALL=C` patterns that refuse any control character
   before `fly` is called, and reaches it as `--flag=value` or after `--`.
-- **`up <name> --on fly`** `[--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB] [--image REF]
-  [--yes]`; `--image` only `registry.fly.io/...`; the name is also a Fly name, and no Docker computer's: not ending in `-`, no `--`. Defaults: `shared`, 2 CPUs, 4096 MB, a 10 GB home.
+- **`up <name> --on fly`** `[--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB]
+  [--image REF | --build] [--yes]`; the name is also a Fly name, and no Docker computer's: not ending in `-`, no `--`. Defaults: `shared`, 2 CPUs, 4096 MB, a 10 GB home.
+- **The image on Fly (PC26):** Fly runs the released image `ghcr.io/better-ade/computer:<version>` (`VERSION` of this
+  repo, x.y.z, which a release never replaces), which Fly downloads: nothing is built, `fly` never runs in `image/`, and
+  `ADE_COMPUTER_IMAGE` (a local image) is not used. A `VERSION` that is missing or not x.y.z refuses `up --on fly`
+  (exit 2, naming `--build` and `--image`) before anything is made. `--image` takes only
+  `ghcr.io/better-ade/computer:<x.y.z>`, `ghcr.io/better-ade/computer@sha256:<64 hex>` or `registry.fly.io/...`
+  (`FLY_RE_IMAGE`). `--build` has Fly's builder build `image/` (`fly machine run ... -- .` in `image/`), for an image
+  not released yet; it is refused with `--image`, and without `--on fly`. `up` names the image (or the build) before
+  it asks.
   It prints the app, the Machine's size, the volume's size, the region and the price from `lib/fly-prices.txt` (with
   its date and page) and asks; only a person at the terminal answers (`/dev/tty`; no setting, test or other, stands in
   for them); without a terminal it refuses (exit 2) unless `--yes`.
 - **What it makes:** the app `ade-computer-<name>-<6 hex>` (`fly apps create`), the secret `ADE_COMPUTER_PW_B64`
   (`fly secrets import --stage`, the base64 password on standard input), the volume `ade_home` (`--scheduled-snapshots=false`),
-  the Machine (`fly machine run`, named as the app, metadata `ade_computer=<name>`, `--restart=on-failure`, the image
-  built by Fly's builder from `image/` unless `--image`), the password as the file `/run/ade-computer/password`
+  the Machine (`fly machine run`, named as the app, metadata `ade_computer=<name>`, `--restart=on-failure`, the
+  image after `--`), the password as the file `/run/ade-computer/password`
   (`--file-secret`, with `ADE_COMPUTER_PASSWORD_FILE`), and the host's time zone as `TZ` (`--env=TZ=<zone>`, as a
   computer on this machine gets it; nothing when no zone is known). **No public address:** no `-p`, no services, no
   `fly ips allocate`; `fly ips list` is checked after the Machine is made, and an address stops it and fails `up`.

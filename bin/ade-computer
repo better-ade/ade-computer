@@ -33,17 +33,22 @@
 #   images               the saved images, with size and age
 #   rmi <tag> [--yes]    remove a saved image: asks first; without a terminal it refuses unless --yes is given
 # On Fly.io (PC4; lib/ade-computer-fly.sh, loaded only for a computer on Fly):
-#   up <name> --on fly [--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB] [--image REF] [--yes]
+#   up <name> --on fly [--cpus N] [--memory SIZE] [--cpu-kind shared|performance] [--home-size GB]
+#        [--image REF | --build] [--yes]
 #        a Fly app, Machine and home volume in ADE_COMPUTER_FLY_ORG and ADE_COMPUTER_FLY_REGION, with no public
-#        address. It says what it creates and what Fly charges, and asks first; without a terminal it refuses unless
-#        --yes. list, open (a tunnel on 127.0.0.1 until Ctrl-C), shell, stop and rm work for it; save does not.
+#        address. The Machine runs the released image ghcr.io/better-ade/computer:<VERSION>, which Fly downloads
+#        (--image: another release of it, by version or digest, or an image in Fly's registry; --build: Fly's builder
+#        builds image/, for an image not released yet). It says what it creates and what Fly charges, and asks first;
+#        without a terminal it refuses unless --yes. list, open (a tunnel on 127.0.0.1 until Ctrl-C), shell, stop and
+#        rm work for it; save does not.
 #   rm <name> --forget [--yes]
 #        when Fly says the account signed in has no app of that computer (rm stops then, deleting nothing): remove
 #        only its local record, after a yes; nothing at Fly.io is deleted (Fly's dashboard shows what is left)
 # Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
-# as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
-# computer. On Fly: 1 fly failed; 3 fly missing or not signed in. The Docker calls are the drv_* functions below;
-# the Fly calls are the fly_* functions of lib/ade-computer-fly.sh.
+# as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing, not running, or not
+# answering within ADE_COMPUTER_DOCKER_WAIT seconds (default 10); 4 no such computer. On Fly: 1 fly failed; 3 fly
+# missing or not signed in. The Docker calls are the drv_* functions below; the Fly calls are the fly_* functions of
+# lib/ade-computer-fly.sh.
 set -u
 unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer
@@ -66,6 +71,12 @@ die() { echo "$PROG: $2" >&2; exit "$1"; }
 usage() { awk 'NR < 3 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" >&2; exit 2; }
 # clean <text>: the text without control characters, for printing a label or a path
 clean() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
+# how long Docker has to answer `docker info`, in seconds (ADE_COMPUTER_DOCKER_WAIT: 1 to 120; unset or empty: 10)
+DOCKER_WAIT="${ADE_COMPUTER_DOCKER_WAIT:-10}"
+case "$DOCKER_WAIT" in
+  [123456789]|[123456789][0123456789]|1[01][0123456789]|120) ;;
+  *) echo "$PROG: ADE_COMPUTER_DOCKER_WAIT is how many seconds Docker has to answer, 1 to 120, not '$(clean "$DOCKER_WAIT")'" >&2; exit 2 ;;
+esac
 
 valid_name() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ]; }
 need_name() { valid_name "${1:-}" || die 2 "a name is 1 to 31 of a-z, 0-9 and -, starting with a letter or digit: '${1:-}' is not"; }
@@ -78,10 +89,38 @@ net() { printf 'ade-computer-%s-net' "$1"; }
 pwdir() { printf '%s/%s' "$CONF" "$1"; }
 
 # --- the Docker driver: what every driver provides -------------------------------------------------------------
-drv_ready() {
-  command -v "$DOCKER" > /dev/null 2>&1 || die 3 "Docker is not installed; install Docker Desktop (macOS) or Docker Engine (Linux) first"
-  "$DOCKER" info > /dev/null 2>&1 || die 3 "Docker is not running; start Docker Desktop, or the docker service, then try again"
-}
+drv_ready() { docker_answers || die 3 "$DOCKER_WHY; $DOCKER_FIX"; }
+# docker_answers: 0 when Docker answers `docker info` within DOCKER_WAIT seconds; else 1, with DOCKER_WHY (Docker is
+# not installed, is not running, or does not answer) and DOCKER_FIX (what to do about it). It is the one `docker info`
+# of bin/ and lib/ (PC26): docker runs in a process group of its own, and one that has not answered in time, or is
+# still running when the launcher is interrupted, is ended with all it started (docker_end). The block's stderr goes
+# nowhere: bash 3.2 reports a job it killed there ("Terminated"); docker's own goes nowhere anyway.
+docker_answers() { local i=0 rc
+  DOCKER_WHY="Docker is not installed"; DOCKER_FIX="install Docker Desktop (macOS) or Docker Engine (Linux) first"
+  command -v "$DOCKER" > /dev/null 2>&1 || return 1
+  {
+    trap 'docker_end; exit 130' INT; trap 'docker_end; exit 143' TERM; trap 'docker_end; exit 129' HUP
+    set -m; "$DOCKER" info < /dev/null > /dev/null 2>&1 & DOCKER_PID=$!; set +m
+    while [ "$i" -lt $((DOCKER_WAIT * 10)) ] && kill -0 "$DOCKER_PID" 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$DOCKER_PID" 2> /dev/null; then docker_end; rc=124
+    else wait "$DOCKER_PID"; rc=$?; DOCKER_PID=""; fi
+  } 2> /dev/null
+  trap - INT TERM HUP
+  case "$rc" in
+    0) DOCKER_WHY=""; DOCKER_FIX=""; return 0 ;;
+    124) DOCKER_WHY="Docker does not answer (it waited $DOCKER_WAIT s)"; DOCKER_FIX="restart Docker Desktop, or the docker service, then try again" ;;
+    *) DOCKER_WHY="Docker is not running"; DOCKER_FIX="start Docker Desktop, or the docker service, then try again" ;;
+  esac
+  return 1; }
+# docker_end: end the docker docker_answers started, with every process in its group: TERM (and CONT, for one that
+# is stopped), then KILL to any still there a second later; it is reaped, so no job is left
+DOCKER_PID=""
+docker_end() { local i=0
+  [ -n "$DOCKER_PID" ] || return 0
+  kill -TERM -- "-$DOCKER_PID" 2> /dev/null; kill -CONT -- "-$DOCKER_PID" 2> /dev/null
+  while [ "$i" -lt 10 ] && kill -0 -- "-$DOCKER_PID" 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
+  ! kill -0 -- "-$DOCKER_PID" 2> /dev/null || kill -KILL -- "-$DOCKER_PID" 2> /dev/null
+  wait "$DOCKER_PID" 2> /dev/null; DOCKER_PID=""; return 0; }
 drv_state() { "$DOCKER" inspect -f '{{.State.Status}}' "$(ctr "$1")" 2> /dev/null; }          # running|exited|created|...; empty: none
 drv_health() { "$DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(ctr "$1")" 2> /dev/null; }
 drv_label() { "$DOCKER" inspect -f "{{index .Config.Labels \"ade-computer.$2\"}}" "$(ctr "$1")" 2> /dev/null; }
@@ -227,7 +266,7 @@ EOF2
   echo "$r"; }
 
 cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IMAGE" has_img=0 from="" pull="" task="" eph=0 opts=0 s port
-  local on="" yes=0 kind=shared home=10 flyonly=""
+  local on="" yes=0 kind=shared home=10 flyonly="" build=0
   need_name "$name"; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -243,13 +282,18 @@ cmd_up() { local name="${1:-}" proj="" has_proj=0 cpus=2 mem=4g img="$DEFAULT_IM
       --yes) yes=1; flyonly="$flyonly --yes"; shift ;;
       --cpu-kind) [ $# -ge 2 ] || usage; kind="$2"; opts=1; flyonly="$flyonly --cpu-kind"; shift 2 ;;
       --home-size) [ $# -ge 2 ] || usage; home="$2"; opts=1; flyonly="$flyonly --home-size"; shift 2 ;;
+      --build) build=1; opts=1; shift ;;
       *) die 2 "up: unknown option '$1'" ;;
     esac; done
+  # --build: Fly's builder builds image/ for a new computer on Fly (an image not released yet); never for one here
+  [ "$build" = 0 ] || [ "$on" = fly ] || die 2 "up: --build only with --on fly (Fly's builder builds image/ for a new computer there)"
+  [ "$build" = 0 ] || [ "$has_img" = 0 ] || die 2 "up --on fly: --build and --image are one or the other"
   if [ "$on" = fly ] || on_fly "$name"; then
     [ "$has_proj" = 0 ] && [ -z "$task" ] && [ "$eph" = 0 ] && [ -z "$from" ] ||
       die 2 "up on Fly: --project, --task, --ephemeral and --from are for computers on this machine only"
+    # no --image: fly_up runs the released image (ADE_COMPUTER_IMAGE names a local image, which Fly cannot download)
     fly_load; [ "$has_img" = 1 ] || img=""
-    fly_up "$name" "$cpus" "$mem" "$img" "$kind" "$home" "$yes" "$opts"; return; fi
+    fly_up "$name" "$cpus" "$mem" "$img" "$kind" "$home" "$yes" "$opts" "$build"; return; fi
   [ -z "$flyonly" ] || die 2 "up:$flyonly: only with --on fly"
   printf '%s' "$cpus" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,2})?$' && [ "$cpus" != 0 ] || die 2 "--cpus: a number such as 2 or 1.5, not '$cpus'"
   printf '%s' "$mem" | grep -Eq '^[1-9][0-9]{0,5}[mMgG]$' || die 2 "--memory: a size such as 4g or 512m, not '$mem'"
@@ -284,7 +328,7 @@ cmd_list() { local n s p port age t fly
   fly="$(fly_names)"
   if [ -z "$fly" ]; then drv_ready
   else fly_load; ( fly_ready ) || say "the states of the computers on Fly.io are unknown until fly works here" >&2
-    { command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; } || { say "Docker is not running here: only the computers on Fly.io are listed" >&2; fly_list_rows $fly; return; }
+    docker_answers || { say "$DOCKER_WHY: only the computers on Fly.io are listed" >&2; fly_list_rows $fly; return; }
   fi
   printf '%-20s %-9s %-24s %-14s %-24s %s\n' NAME STATE ADDRESS TASK PROJECT AGE
   # the task and the project may be empty: the fields are split by hand, so an empty one keeps its place
