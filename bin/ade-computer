@@ -37,6 +37,9 @@
 #        a Fly app, Machine and home volume in ADE_COMPUTER_FLY_ORG and ADE_COMPUTER_FLY_REGION, with no public
 #        address. It says what it creates and what Fly charges, and asks first; without a terminal it refuses unless
 #        --yes. list, open (a tunnel on 127.0.0.1 until Ctrl-C), shell, stop and rm work for it; save does not.
+#   rm <name> --forget [--yes]
+#        when Fly says the account signed in has no app of that computer (rm stops then, deleting nothing): remove
+#        only its local record, after a yes; nothing at Fly.io is deleted (Fly's dashboard shows what is left)
 # Names, folders and image references are data: each is checked before Docker is called, and none can reach Docker
 # as an option. Exit: 0 done; 1 Docker failed; 2 usage, or input refused; 3 Docker missing or not running; 4 no such
 # computer. On Fly: 1 fly failed; 3 fly missing or not signed in. The Docker calls are the drv_* functions below;
@@ -346,7 +349,9 @@ cmd_rm() { local name="${1:-}" keep=0 yes=0 what
   need_name "$name"
   if on_fly "$name"; then fly_load; fly_rm "$@"; return; fi
   shift
-  while [ $# -gt 0 ]; do case "$1" in --keep-home) keep=1 ;; --yes) yes=1 ;; *) die 2 "rm: unknown option '$1'" ;; esac; shift; done
+  while [ $# -gt 0 ]; do case "$1" in --keep-home) keep=1 ;; --yes) yes=1 ;;
+    --forget) die 2 "rm --forget is only for a computer on Fly.io (it removes the local record of one whose app Fly cannot find); $name is not one, and nothing was removed: rm $name removes a computer on this machine" ;;
+    *) die 2 "rm: unknown option '$1'" ;; esac; shift; done
   drv_ready
   [ -n "$(drv_state "$name")" ] || drv_home_exists "$name" || die 4 "there is no computer $name (ade-computer list)"
   owned "$name"

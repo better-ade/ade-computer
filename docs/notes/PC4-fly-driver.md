@@ -158,11 +158,48 @@ whose create failed has a record), but it is now for the account that made it on
   the account that made it (when known) and the one signed in, and says to sign in to the first and run `rm` again.
   A difference in case only stops `rm`, the safe side. The message on success says what is known: "the Fly account X
   has no app Y (its create failed, or it was deleted by hand); the local record of N is removed", not that nothing
-  was made.
+  was made. (Replaced in round 6: `rm` no longer forgets in this branch; `rm --forget` does, when asked.)
 - **What did not change.** The other ways `rm` ends without Fly (a record never marked as having made the app), the
   listing that fails without "Could not find App", and the apps-list check before `apps destroy` are as in round 4;
   no other command reads `account`. The fake `fly` now keeps an account per app (the one signed in when it was
   made) and, like Fly, answers "Could not find App" to every other account.
+
+## Fix round 6 (2026-12-17, owner-approved that day: option A)
+Round 5's rule in `rm` trusted the record's `account`: when Fly said "Could not find App" and the record's account was
+the one signed in, `rm` forgot the record. That equality proves less than it seemed. `up` read `fly auth whoami`
+before its question and made the app after it, so a `fly auth login` as B in another terminal while `up` waited made
+the app in B under `account=A`; and the same email can stop seeing an app with no switch at all (a `FLY_API_TOKEN`
+that sees fewer organisations, a person removed from a shared organisation). Each time a computer still billing was
+forgotten. The owner chose: `rm` never forgets a made app's record by itself, and `up` checks the sign-in again after
+the yes. Tests: the story's "Fix round 6".
+- **`up` reads the account twice.** `fly_ready` keeps the first read (`FLY_WHO`), shown and checked against
+  `FLY_RE_ACCOUNT` before the name is taken. After the yes (and after `--yes`), before the password, the record and
+  `apps create`, `fly_who_again` reads `fly auth whoami` again: a failure, nothing printed, or anything but the first
+  read (exactly, case and all) stops `up` with exit 3, saying both accounts (each only when it is an email address,
+  `fly_shown`) and "nothing created". The record is not written yet, so round 4's `EXIT` trap (`fly_free`) gives the
+  name back: the folder goes, and no password was made. Only then is `account` written. This closes the window a
+  person's question held open; the moment between the second read and `apps create` stays (see the story's "Left").
+- **`rm` never forgets a made app by itself.** In the branch where fly cannot list the Machines and `fly status`
+  says "Could not find App", `rm` without `--forget` exits 1, deletes nothing and keeps the record. Its one line says
+  the account signed in cannot see the app, what the record says about who made it (the account, or that it names
+  none), to sign in to that account and run `rm` again, and, if the app is really gone (its create failed, or it was
+  deleted by hand), `ade-computer rm <name> --forget`. That holds when the record's account is the one signed in too:
+  the same email may see less than it did. `account` is now read only for these messages.
+- **`rm --forget`** acts only in that branch: it removes the computer's folder (the record and the password) and runs
+  nothing at Fly after `fly status`. It asks first, as `rm` does: "Forget <name>? ... nothing at Fly.io is deleted, and
+  if <app> still exists in another account or organisation it costs money until it is deleted there. Type yes:" at
+  `/dev/tty`, or `--yes`; with neither, exit 2 and the record kept. After it, it names the app and Fly's dashboard
+  (and `fly apps destroy <app>` in the account that has it). When Fly lists the app's Machines, the app exists for
+  this account, and `rm --forget` refuses (exit 2, nothing deleted) and says to run `rm` without `--forget`; the same
+  when the listing fails but `fly status` finds the app (the task named only the first; the second is the same fact,
+  Fly has the app, so it gets the same answer rather than round 3's exit 1 "could not list").
+- **The launcher.** `cmd_rm` hands every argument after the name to `fly_rm` for a computer on Fly, as it does
+  `--yes`, so `--forget` needed nothing there; for a computer on this machine (or a name with no Fly record) it now
+  refuses `--forget` (exit 2) saying it is only for a computer on Fly.io, before Docker is asked anything. The usage
+  text names `rm <name> --forget [--yes]` under Fly.
+- **What did not change.** A record never marked as having made the app is still removed without Fly (nothing was
+  made; `--forget` changes nothing there). The listing that fails without "Could not find App", the metadata check
+  and the apps-list check before `apps destroy` are as in round 5. A computer Fly lists is still deleted by `rm` alone.
 
 ## Could not confirm from the documentation (the owner check settles them)
 

@@ -144,3 +144,47 @@ Left, and why:
 - (found writing `fly_up_race`) In a home with no `~/.config` yet, two first-ever `up`s at once race in the launcher's
   `safe_dir` (`bin/ade-computer`, shared with the Docker driver): the second exits 1 ("cannot make ~/.config"), with
   nothing made, instead of 2. Not this story's code; the test makes the folders first.
+
+## Fix round 6 (2026-12-17, owner-approved the same day; risk high)
+A sixth fix round, on c966c80, after the round 5 review. The owner chose option A on 2026-12-17: `rm` never forgets a
+made app's record by itself, and `up` checks the sign-in again after the yes; nothing more. Each new or changed test
+was shown failing on c966c80 and passing after; the two gates were also shown red under a mutation that removes them.
+The design points are in the note's "Fix round 6".
+| Finding | Fix | Test |
+|---|---|---|
+| (money) `up` read `fly auth whoami` before its question and made the app after it: a `fly auth login` as account B in another terminal while `up` waited at "Type yes:" made the app in B with `account=A` in the record; later, signed in as A, `rm` got "Could not find App", saw A = A and forgot a computer still billing in B | after the yes (or `--yes`), before anything is recorded or made, `up` reads `fly auth whoami` again (`fly_who_again`); another account, a failure or nothing printed stops `up` (exit 3) with nothing made at Fly, and round 4's `EXIT` trap gives the name back; only then is `account` written | `fly_up_account_switch` (test_fly.sh): the fake's account switched while `up` waits at "Type yes:", then yes: exit 3, no `apps create`, `secrets import`, `volumes create` or `machine run`, no app at the fake, no record, and a later `up` of the name makes it (recording B); the same with `--yes` (the fake switches the account right after the first read), and with the account signed out or `fly auth whoami` printing nothing at the question |
+| (money) the same forgetting with no switch: a `FLY_API_TOKEN` that sees fewer organisations, or a person removed from a shared organisation that holds the app, is the same email and cannot see the app | when fly cannot list the Machines and `fly status` says "Could not find App", `rm` stops: exit 1, nothing deleted, the record kept; it says the account signed in cannot see the app, names the account the record says made it (or that the record names none), says to sign in to it and run `rm` again, and, if the app is really gone (its create failed, or it was deleted by hand), to run `ade-computer rm <name> --forget`. The record's `account` is used only in these messages | `fly_rm_other_account` (adapted): up as A, `rm` as B with `--yes` and with no terminal (exit 1, the record kept, A's app, Machine and volume still there, both accounts named, `rm web --forget` named), a record with no account (says so, names `--forget`), then `rm` as A deletes everything; an app whose create failed, in A: plain `rm` exits 1 and keeps the record, `rm --forget --yes` removes it with no destroy call. `fly_stop_rm_and_leftovers` (the round 3 check of an app never made, adapted the same way) |
+| (lock-out) a record whose account can no longer sign in could not be cleared | `rm <name> --forget` removes only the local record, and touches nothing at Fly; it asks first ("Type yes:" at a terminal, or `--yes`), refuses with no terminal and no `--yes` (exit 2), says nothing at Fly is deleted and points at Fly's dashboard for the app's name. It acts only when Fly says it has no such app: when Fly lists the app's Machines (or `fly status` finds the app), `rm --forget` refuses (exit 2, nothing deleted) and says to run `rm` without `--forget`. `bin/ade-computer` passes `--forget` to the Fly driver as it passes `--yes`; a computer on this machine refuses it (exit 2) saying it is for a computer on Fly.io | `fly_rm_forget` (test_fly.sh): refused (exit 2, nothing deleted) when Fly lists the app and when only `fly status` finds it; signed in to B, refused with no terminal and no `--yes`, and with a test setting standing in; at a terminal a no keeps the record, a yes removes it, the fake's log has no destroy call at all and A's app, Machine and volume are still there; `--forget --yes` the same with no terminal; a Docker computer refuses it, removing nothing |
+
+Mutations (each run on a copy of the fixed tree, only the named tests): `fly_who_again` removed from `up`, and its
+comparison alone made always true, turn `fly_up_account_switch` red; `rm`'s forget gate made always open turns
+`fly_rm_other_account` and `fly_stop_rm_and_leftovers` red; `--forget` let through when Fly lists the app, or when
+`fly status` finds it, or without its question, turns `fly_rm_forget` red; so does a Docker refusal without its message.
+Kept from round 5 and still green: `fly_up_race` (its count of `fly auth whoami` calls is now "at least two": the up
+that goes on reads it twice), the seven whoami outputs the pattern refuses, and an empty whoami.
+
+The contract (`.ade/context/computer.md`, the Fly section: one `up` per name, the record, rm), the README
+(`rm --forget`, and `account` in "Where it is recorded"), the launcher's usage and the CHANGELOG's PC4 entry say what
+changed.
+
+Left, and why:
+- (round 4) A run killed with SIGKILL (or a power cut) between taking the name and writing its record leaves an empty
+  folder `~/.config/ade/computers/<name>`, and the refusal that follows ("already a computer on this machine, or
+  another up of it is running") does not name that folder. No trap runs on SIGKILL.
+- (round 4) Fly's words for a volume it does not have (`volume not found`) are read in flyctl's source, not seen
+  from an account; the owner check settles them.
+- (round 5) In a home with no `~/.config` yet, two first-ever `up`s at once race in the launcher's `safe_dir`
+  (`bin/ade-computer`, shared with the Docker driver): the second exits 1 ("cannot make ~/.config"), with nothing
+  made, instead of 2. Not this story's code; the test makes the folders first.
+- (round 5) `FLY_RE_ACCOUNT` refuses some valid email addresses (an apostrophe, as in `o'brien@...`, or a quoted or
+  non-ASCII local part): `up` stops before anything is made (exit 3). `fly auth whoami --json` may be steadier to read.
+- (round 5) What `fly auth whoami` prints under a token (`FLY_API_TOKEN`) is read in flyctl's source, not seen from
+  an account; the owner check settles it.
+- (round 6) The second read narrows the window to the moment between it and `apps create` (no person's question in
+  between), but does not close it: pinning the account per command would mean handing fly a token
+  (`--access-token`), and the driver never handles a token. A login landing in that moment still makes the app in the
+  other account; `rm` then stops (it never forgets by itself) rather than forgetting it, so the app is not lost from
+  sight.
+- (round 6) `rm --forget` needs some Fly sign-in (`fly_ready` runs first, so Fly can say it has no such app): a
+  person with no Fly login at all can only remove the folder `~/.config/ade/computers/<name>` by hand, and no
+  message says so.

@@ -157,7 +157,9 @@ desktop).
 - **One `up` per name:** after the checks and before its question, `up` takes the name by making the computer's
   folder (`mkdir`, never `-p`); a second `up` of that name is refused then (exit 2). A run that ends before its
   record is written (a no, no terminal, Ctrl-C, a failure) gives the name back: the folder goes, with the password
-  only if that run made it.
+  only if that run made it. After the yes (or `--yes`), before anything is recorded or made, `up` reads
+  `fly auth whoami` again: if it fails, prints nothing, or names another account than `fly_ready` read, `up` stops
+  (exit 3) with nothing made at Fly and gives the name back; only then is `account` written.
 - **In the Machine:** its command first unsets `ADE_COMPUTER_PW_B64` in its own shell, so nothing it starts
   inherits it (if Fly also puts it in the environment of the Machine's first process, root can still read it there);
   gives `/home/ade` and the password file to uid 1000; writes `/usr/local/bin/ade-computer-fly-health`; keeps a
@@ -172,9 +174,9 @@ desktop).
   it stopped) and says the volume still costs money; `up` of a running computer whose check fails stops it too;
   `stop` also checks that the Machine stopped.
 - **The record** `~/.config/ade/computers/<name>/fly`: `driver`, `app`, `org`, `region`, `account` (the Fly account
-  that made it: what `fly auth whoami` printed, one line that is an email address, `FLY_RE_ACCOUNT` in
+  that made it: what `fly auth whoami` printed, read twice, one line that is an email address, `FLY_RE_ACCOUNT` in
   `lib/ade-computer-fly.sh`; when it prints anything else, `up` stops, exit 3, before the name is taken or anything
-  is made), `cpus`, `memory`, `kind`,
+  is made; used only in `rm`'s messages, never to decide), `cpus`, `memory`, `kind`,
   `home`, `made` (`app`, `volume`, `machine`: what exists at Fly), `machine`, `volume`. Written before anything is
   made, so a half-made computer is listed (`half-made`) and `rm` deletes exactly what was made. Checked in full before
   each command; a line that is not one of these, a key twice, or an app that is not `ade-computer-<this name>-<hex>`
@@ -191,11 +193,16 @@ desktop).
   `volume not found`) counts as deleted, and each one deleted leaves the record (its id and its `made` mark), so a
   second `rm` finishes one that stopped part way. Any other failure stops `rm` there, with fly's words. When fly
   cannot list the app's Machines, nothing is deleted; when Fly then says the app does not exist (`fly status`:
-  `Could not find App`), the local record is forgotten only if the record's `account` is the account signed in (its
-  create failed, or it was deleted by hand). Signed in to another account (which cannot see the app), or with a
-  record that names no account (made before `up` recorded one), `rm` exits 1, deletes nothing, keeps the record,
-  names the account that made it (when the record says) and the one signed in, and says to sign in to the account
-  that made it and run `rm` again. Only `rm` forgets a record.
+  `Could not find App`), `rm` never forgets the record by itself, whatever account is signed in: it exits 1, deletes
+  nothing, keeps the record, names the account signed in and the one the record says made it (or that it names
+  none), says to sign in to that account and run `rm` again, and, if the app is really gone (its create failed, or it
+  was deleted by hand), to run `rm <name> --forget`. **`rm <name> --forget`** removes only the local record (the
+  folder, the password with it) and deletes nothing at Fly; it acts only in that case (Fly says the account signed in
+  has no such app), asks first ("Type yes:" at a terminal, or `--yes`; neither: exit 2, the record kept), and then
+  names the app and Fly's dashboard. When Fly lists the app's Machines, or `fly status` finds the app, `rm --forget`
+  refuses (exit 2, nothing deleted) and says to run `rm` without `--forget`. A computer on this machine refuses
+  `--forget` (exit 2). A record never marked as having made the app is removed without Fly, as before. Only `rm`
+  forgets a record.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`.
 - **Exit codes** as for Docker, with fly in Docker's place: 1 fly failed (or a record is not one); 3 fly missing or
   not signed in.

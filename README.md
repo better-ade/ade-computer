@@ -301,6 +301,7 @@ bin/ade-computer open demo               # http://127.0.0.1:6180/ through a tunn
 bin/ade-computer shell demo              # a terminal in it, as ade
 bin/ade-computer stop demo               # stopped; the volume still costs money while it exists
 bin/ade-computer rm demo                 # names the Machine, the volume and the app, asks, deletes exactly those
+bin/ade-computer rm demo --forget        # only when rm says Fly has no app of demo: removes the local record, asks
 ```
 
 What `up --on fly` makes, in your organisation and region: one Fly app `ade-computer-<name>-<6 hex>` (app names are
@@ -333,10 +334,19 @@ there yourself (images are shared within an organisation). Without a terminal `u
   stopped or detached; a stopped Machine $0.15/GB/month of its root filesystem (about $0.80 for this image: 0.1.10 on
   amd64 is about 5.3 GB unpacked, measured on 2026-12-17). So a stopped computer **still costs money** (about $2.30 a
   month) until `rm`. Check Fly's pricing page for today's price.
+- **When Fly says there is no such app:** `rm` deletes nothing and keeps the record. Usually you are signed in to
+  another Fly account than the one that made the computer (or a token sees fewer organisations): `rm` names both
+  accounts; sign in to the one that made it (`fly auth login`) and run `rm` again. If the app is really gone (its
+  create failed, or you deleted it by hand), `rm <name> --forget` removes only the local record (the password with
+  it), after a yes (or `--yes`), and deletes nothing at Fly: if the app still exists somewhere, it costs money until
+  you delete it in Fly's dashboard. `rm --forget` is refused while Fly has the app for the account signed in, and for
+  a computer on this machine. `up` reads `fly auth whoami` again after you say yes, and makes nothing if the account
+  changed while it asked.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`, no `rm --keep-home`.
-- **Where it is recorded:** `~/.config/ade/computers/<name>/fly` (0600): the app, organisation, region, sizes and
-  ids, written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm`
-  removes what was made.
+- **Where it is recorded:** `~/.config/ade/computers/<name>/fly` (0600): the app, organisation, region, the Fly
+  account that made it (`account`, what `fly auth whoami` printed; only named in `rm`'s messages), sizes and ids,
+  written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm` removes
+  what was made.
 - **If the launcher is lost:** in Fly's dashboard (fly.io/dashboard), open the organisation and delete each app named
   `ade-computer-...`; deleting an app deletes its Machine, volume, snapshots and secrets. From a terminal:
   `fly apps list`, then `fly apps destroy <app>`.

@@ -18,7 +18,10 @@
   `fly auth whoami` prints); when Fly says the app does not exist, `rm` forgets the record only if that account is the
   one signed in, else it deletes nothing, keeps the record and says which account to sign in to; `up` stops before
   making anything when `fly auth whoami` does not print an email address, and an empty answer counts as not signed
-  in.
+  in. Fix round 6: `rm` never forgets a made computer's record by itself: when Fly says the app does not exist, it
+  deletes nothing, keeps the record and says which account to sign in to; `rm <name> --forget` removes only the local
+  record, after a yes, deleting nothing at Fly, and is refused when Fly has the app. `up` reads `fly auth whoami`
+  again after the yes and stops, making nothing, if the account changed while it asked.
 
 ## 0.1.10
 
