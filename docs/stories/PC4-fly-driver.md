@@ -1,6 +1,7 @@
 # PC4: computers on Fly.io
 
-Status: Ready for development (2026-11-22). Risk: high (it spends the owner's money, uses the owner's Fly.io account,
+Status: **Done** (2026-12-17, the reviewer's gate on e6df3b1, fix round 6; record below). The owner check (a real
+Fly.io account) is still the owner's. Risk: high (it spends the owner's money, uses the owner's Fly.io account,
 and puts a computer on someone else's machines). Depends on PC1 (the image), PC2 (the launcher) and PC3.
 Owner's intent (2026-11-22): "I'm thinking we use fly.io or orgo", then "fly driver please".
 Verification command: `bash tests/run.sh`.
@@ -188,3 +189,56 @@ Left, and why:
 - (round 6) `rm --forget` needs some Fly sign-in (`fly_ready` runs first, so Fly can say it has no such app): a
   person with no Fly login at all can only remove the folder `~/.config/ade/computers/<name>` by hand, and no
   message says so.
+
+## Verification record
+- 2026-12-17, the reviewer, on e6df3b1 (fix round 6, on c966c80 and 2316acc). The gate,
+  `env -u ADE_COMPUTER_IMAGE_TESTS bash tests/run.sh`, exit 0, with scratch `fly`, `flyctl` and `docker` first on PATH
+  that log and exit 1 (their log stayed empty: no real fly, flyctl or docker ran; no account, no token):
+  ```
+  ok    test_desktop_mcp.sh: 11 ran, 8 skipped
+  ok    test_fly.sh: 17 ran, 0 skipped
+  ok    test_image.sh: 0 ran, 17 skipped
+  ok    test_launcher.sh: 20 ran, 2 skipped
+  ok    test_publish.sh: 5 ran, 0 skipped
+  ok    test_schedules.sh: 9 ran, 0 skipped
+  ok    test_static.sh: 19 ran, 0 skipped
+  ok
+  ```
+  The image half is skipped there; the amd64 image run is CI's, on the pull request, and must read pass before the merge.
+- The round 6 tests fail without the fix: c966c80's code with e6df3b1's tests gives 20 FAIL lines
+  (`fly_up_account_switch` 6, `fly_rm_forget` 7, `fly_rm_other_account` 5, `fly_stop_rm_and_leftovers` 2).
+- Mutations, each one change on a copy of e6df3b1, only the named tests (the unchanged copy: 0 FAIL):
+  | Change | Tests | FAIL lines |
+  |---|---|---|
+  | no second `fly auth whoami` in `up` | `fly_up_account_switch` | 6 |
+  | its comparison always true | `fly_up_account_switch` | 4 |
+  | rm's forget gate always open | `fly_rm_other_account`, `fly_stop_rm_and_leftovers` | 14 |
+  | `--forget` without its question | `fly_rm_forget` | 5 |
+  | `--forget`'s answer ignored | `fly_rm_forget` | 3 |
+  | `--forget` let through when Fly lists the app's Machines | `fly_rm_forget` | 8 |
+  | `--forget` let through when only `fly status` finds the app | `fly_rm_forget` | 1 |
+  | a Docker computer accepts `--forget` | `fly_rm_forget` | 1 |
+  | a Docker computer's refusal removed (unknown option) | `fly_rm_forget` | 1 |
+  | `--forget` also runs `apps destroy` | `fly_rm_forget`, `fly_rm_other_account`, `fly_stop_rm_and_leftovers` | 4 |
+  | the name claim with `mkdir -p` | `fly_up_race` | 3 |
+- Round 5's flaw, replayed against the fake fly: a login as B while `up` waits at "Type yes:" now ends exit 3, both
+  accounts named, nothing made, no record, the name given back (on c966c80: the app made in B under `account=A`). An
+  account that can no longer see the app (same email, fewer organisations): `rm` exit 1, record kept, no destroy (on
+  c966c80: exit 0 and the record forgotten while the app, Machine and volume stayed). A login landing between the
+  second read and `apps create` (the window in "Left") makes the app in B; `rm` as A then stops (exit 1, record kept),
+  `rm --forget` without a yes stops (exit 2), and `rm` as B deletes all three.
+- `fly_up_race` and `fly_up_account_switch` passed in four copies run at once (twice and once each, 5 to 6 s a copy).
+- Review (high): the thorough review of c966c80..e6df3b1 and one adversarial pass. No material flaw. The builder's
+  calls hold: refusing `--forget` when only `fly status` finds the app is the same fact as a listing; a record never
+  marked app-made has nothing at Fly (the mark is written before `apps create` and nothing unmarks it); the window and
+  the sign-in need are in "Left". `account` is read only for rm's messages. Arguments: `--forget`, `--yes` and
+  `--keep-home` in any order, refused or unknown before any Fly call; `--forget` on stop, open and shell gives the
+  usage (exit 2). Low findings left open, none blocking:
+  - `fly_up_race` counts at least 2 whoami arrivals; the run gives exactly 3 (both first reads and the winner's second),
+    so `-ge 2` would also pass if the loser never reached `fly auth whoami`. `= 3` is the tighter check.
+  - With no working Fly sign-in, `rm` and `rm --forget` stop at "run fly auth login yourself" (exit 3). That message
+    names neither `FLY_API_TOKEN` (which outranks a login) nor the folder `~/.config/ade/computers/<name>` that can be
+    removed by hand. Nothing is deleted and no money is at stake.
+  - Not this round's code: when `apps destroy` fails after the Machines and volumes are deleted, and
+    `fly apps list --org=<recorded org>` no longer shows the app (moved to another organisation by hand), the record is
+    forgotten while an empty app remains.
