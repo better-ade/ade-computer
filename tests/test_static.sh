@@ -444,7 +444,15 @@ not_ade_filter() { T=not_ade_filter; local f0="$FAILS" out n
   [ "$n" = 2 ] || fail "test_image.sh uses tests/not_ade.awk $n times, not 2 (ps and docker top)"
   [ "$FAILS" = "$f0" ] && pass; }
 
+static_dockerignore() { T=static_dockerignore; local f0="$FAILS" f=image/.dockerignore
+  # PC4 round 4: Python's caches in image/ (a test run leaves them) are not sent to a builder (docker build, or Fly's
+  # builder from fly machine run .); nothing else is left out, so every file the Dockerfile copies is still there
+  [ -f "$f" ] || { fail "there is no $f"; return; }
+  [ "$(grep -Ev '^[[:space:]]*(#|$)' "$f")" = "$(printf '%s\n' '__pycache__/' '*.pyc')" ] ||
+    fail "$f does not leave out exactly __pycache__/ and *.pyc: $(grep -Ev '^[[:space:]]*(#|$)' "$f" | tr '\n' ' ')"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
-not_ade_filter
+not_ade_filter; static_dockerignore
 [ "$FAILS" = 0 ] && echo ok

@@ -11,7 +11,10 @@
   metadata name it; a failed `up` stops its Machine; every `up` checks for an address and the health; `up` of a
   stopped computer shows the price and asks; the tunnel ends with `open` however it ends; `--image` only from
   `registry.fly.io`; an interrupted `up` stops its Machine; `up` says who can reach the desktop; noVNC on Fly takes
-  the tunnel's origins (ports 6180 to 6279).
+  the tunnel's origins (ports 6180 to 6279). Fix round 4: a second `rm` finishes one that stopped part way (a Machine
+  or volume Fly no longer has counts as deleted); a second `up` of a name whose `up` is still running is refused
+  before its question; the Machine gets the host's time zone (`TZ`); `image/.dockerignore` keeps Python's caches out
+  of the build.
 
 ## 0.1.10
 

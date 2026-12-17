@@ -20,8 +20,9 @@ money says so and asks first.
   tunnel from the owner's machine (the builder confirms the exact command), bound to `127.0.0.1`.
 - **One Fly app per computer**, named from the computer's name with a fixed prefix, in the organisation and region the
   owner names once (`ADE_COMPUTER_FLY_ORG`, `ADE_COMPUTER_FLY_REGION`); nothing is guessed.
-- **The image** is pushed to Fly's registry for that app from the local build or pulled from the private package; the
-  builder confirms which works without making anything public.
+- **The image** is built by Fly's builder from this repo's `image/` into the app's own `registry.fly.io/<app>`, or is
+  one the owner put in Fly's registry (`--image`). The package `ghcr.io/better-ade/computer` has been public since PC21
+  (it was private when this story was written); running a Machine straight from it is not part of this story.
 - **Stopped when idle is the owner's call**: `stop` stops the Machine (the volume and its cost remain); `rm` deletes
   the Machine, the volume and the app after the usual question.
 
@@ -100,3 +101,22 @@ A third, small fix round, approved by the owner on 2026-11-29 for N1, N2 and N3.
 
 ## Rebase (2026-12-17)
 Onto main a07354b (0.1.10): two conflicts, both in the first build commit: `CHANGELOG.md` (PC4's entry kept as `## Unreleased` above main's 0.1.1 to 0.1.10, which are unchanged) and the README's status line (main's kept, version `0.1.10` and the public clone, with "and computers on Fly.io (PC4)" added; the old "the repo is private" dropped); everything else, fix rounds 1 to 3 included, applied without conflict, and `lib/`, `tests/test_fly.sh`, `tests/fake/fly` and the design note are byte for byte as in b7b75da; main's `up` has no public-link option (PC11 is not on main), so the Fly driver had nothing to refuse.
+
+## Fix round 4 (2026-12-17, owner-approved the same day; risk high)
+A fourth fix round, approved by the owner on 2026-12-17, on the rebased branch (0bee78e). Each new test was shown
+failing on 0bee78e and passing after; the design points are in the note's "Fix round 4".
+| Finding | Fix | Test |
+|---|---|---|
+| 1 (money) `rm` could not finish after a partial failure: a second `rm` asked Fly again for the Machine it had deleted, failed, and kept the volume (billed) and the app; the same after a Machine was deleted in Fly's dashboard | a Machine or volume Fly says it does not have counts as deleted (flyctl's words for the Machines API's 404: `machine not found`, `has already been destroyed`, `volume not found`); each one deleted leaves the record (its id and its `made` mark); any other failure still stops `rm`, now with fly's words; a failed listing still deletes nothing, and the metadata check stays. The fake `fly` answers an id it does not have with flyctl's words | `fly_rm_resumes` (test_fly.sh) |
+| 2 the image's size, and so the stopped Machine's cost, was a guess ("about 6 GB", "5.6 GB arm64") | measured on 2026-12-17 from the public registry, no Docker run: `ghcr.io/better-ade/computer:0.1.10` on amd64 is 1.92 GB compressed and about 5.3 GB unpacked (its layers streamed through `gunzip` and counted). Fly's 8 GB limit is called a rootfs limit (unpacked); the image is under it either way. `lib/fly-prices.txt`, the README and the note now say about 5.3 GB, about $0.80/month stopped (the README's stopped total about $2.30/month) | `fly_docs` (unchanged: the text only) |
+| 3 two `up`s of one name at the same time could both go on and make two apps | after the checks and before the question `up` takes the name by making the computer's folder (`mkdir`, never `-p`); a second `up` is refused there (exit 2, nothing made, no plan shown); a run that ends before its record is written (a no, no terminal, Ctrl-C or TERM, a failure) gives the name back (an `EXIT` trap; `fly_guard`'s INT/TERM/HUP traps are set later and are separate), removing the password only if that run made it | `fly_up_twice` (test_fly.sh) |
+| 4 a computer on Fly had no time zone (the Docker path passes it, CT1) | `machine run` gets `--env=TZ=<zone>` from the launcher's `time_zone`; nothing when no zone is known | `fly_time_zone` (test_fly.sh) |
+| 5 Python's caches in `image/` went to the builder | `image/.dockerignore` leaves out `__pycache__/` and `*.pyc`, nothing else (flyctl reads `.dockerignore` in the folder it builds, as docker does) | `static_dockerignore` (test_static.sh) |
+| 6 the story and the note called the ghcr.io package private | it has been public since PC21: the story's decision and the note say so, and that running a Machine from it is not this story | none (text only) |
+
+The contract (`.ade/context/computer.md`, the Fly section) says what 1, 3 and 4 change, and the CHANGELOG's PC4 entry
+names them.
+
+Left, and why:
+- A run killed with SIGKILL (or a power cut) between taking the name and writing its record leaves an empty folder
+  `~/.config/ade/computers/<name>`; `up` of that name is then refused until it is removed. No trap runs on SIGKILL.

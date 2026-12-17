@@ -12,7 +12,7 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
 | 1 | Create the app first | `fly apps create <app name>` with `--name`, `-o/--org`, `--json`, `--yes`; app names must be globally unique. `fly machine run` asks to create an app it does not find. | https://fly.io/docs/flyctl/apps-create/, https://docs.fly.io/blueprints/using-the-fly-docker-registry |
 | 2 | Architecture | Machines are Firecracker microVMs; the example Machine reports `x86_64`; Fly's builders "run on Linux x86_64". The local `ade-computer:dev` is `linux/arm64` (checked with `docker image inspect`), so it cannot be used as it is. | https://fly.io/docs/machines/overview/, https://fly.io/docs/about/pricing/ (App builders), https://docs.fly.io/reference/architecture |
 | 2 | Getting a private image there | Each app has `registry.fly.io/<app>`, access scoped per organisation; `fly auth docker` "updates your `~/.docker/config.json` with the required auth token", then `docker push`. `fly machine run .` builds the Dockerfile on Fly's builder and "pushes it to the Fly.io Docker registry where your organization's remote builders can access it". Building and registry storage: "No charge" today. Nothing in the pages read says how a Machine pulls a private image from another registry (such as a private ghcr.io package) with credentials. | https://docs.fly.io/blueprints/using-the-fly-docker-registry, https://fly.io/docs/machines/flyctl/fly-machine-run/, https://fly.io/docs/about/pricing/ |
-| 2 | Size limit | "Machines have an **8GB rootfs limit**"; "the image size limit of 8GB. If your image exceeds this limit, the push fails." The local image is 5.6 GB unpacked (arm64): under the limit, not by much. | https://docs.fly.io/getting-started/troubleshooting (Image size limit) |
+| 2 | Size limit | "Machines have an **8GB rootfs limit**"; "the image size limit of 8GB. If your image exceeds this limit, the push fails." The 0.1.10 amd64 image is about 5.3 GB unpacked and 1.92 GB compressed (measured on 2026-12-17; see "Fix round 4"): under the limit either way, by about 2.7 GB unpacked. | https://docs.fly.io/getting-started/troubleshooting (Image size limit) |
 | 2 | A large rootfs when stopped | "For stopped Machines we charge only for the root file system ... Each 1GB of rootfs for a Machine stopped for 30 days is $0.15." | https://fly.io/docs/about/pricing/, https://fly.io/docs/about/billing/ |
 | 3 | No public address | A new app gets a public IPv6 and a shared IPv4 on first `fly deploy` only when it has public services; for apps made with `fly machine` commands "you need to run `fly ips allocate-v6`" (and `allocate-v4 --shared`) to get one. `-p/--port` "defines a network service" for the Fly Proxy. So: `fly apps create` plus `fly machine run` without `-p` allocates nothing. Check: `fly ips list -a <app> --json`. | https://docs.fly.io/networking/services, https://fly.io/docs/flyctl/ips-list/, https://docs.fly.io/launch/deploy (IP addresses) |
 | 4 | Reaching a private port | `fly proxy <local:remote> [remote_host]` "Proxies connections to a Fly Machine through a WireGuard tunnel"; `-b/--bind-addr` "(default "127.0.0.1")"; `--quiet`; `--watch-stdin`; by default it connects to the first Machine address from an internal DNS query on the app. | https://fly.io/docs/flyctl/proxy/ |
@@ -30,8 +30,10 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
 - **The image is built by Fly's builder** from this repo's `image/` folder (`fly machine run .` in `image/`): it is
   x86_64 like the Machines, lands only in the app's private `registry.fly.io/<app>`, needs no `docker push`, no
   `fly auth docker` (which writes a token to `~/.docker/config.json`) and no public package. Building is free today.
-  `--image REF` takes an image the owner put there themselves. The private ghcr.io package is not used: no documented
-  way to give a Machine registry credentials. The launcher never pushes or signs in to a registry.
+  `--image REF` takes an image the owner put there themselves. The ghcr.io package (`ghcr.io/better-ade/computer`) is
+  not used: when this was written it was private, with no documented way to give a Machine registry credentials; it
+  has been public since PC21, and running a Machine from it would be a story of its own. The launcher never pushes or
+  signs in to a registry.
 - **No public address:** `fly apps create`, then `fly machine run` with no `-p`, no `--autostart`/`--autostop`, no
   services; after the Machine is made the launcher runs `fly ips list --json`, and an address there stops the Machine
   and fails `up`.
@@ -94,6 +96,43 @@ tests: the story's "Fix round 3"). The design points it adds:
 - **Adoption checks ownership.** `fly_owned` (the metadata check `rm` uses) gates `fly_adopt` and the state shown for
   a record with no Machine.
 
+## Fix round 4 (2026-12-17, owner-approved that day)
+Six findings (tests: the story's "Fix round 4"). The design points:
+- **What Fly says for an id it does not have.** Read in flyctl's source (superfly/flyctl at 654f4859, superfly/fly-go
+  at c4501e25), not tried against an account. `fly machine destroy --force <id>` first gets the Machine:
+  `internal/command/machine/select.go` wraps the error as `could not get machine <id>: ...` around fly-go's
+  `failed to get VM <id>: ...` (`flaps/flaps_machines.go`), around the Machines API's 404 body `machine not found`
+  (fly-go's `flaps/flaps_machines_test.go` uses `{"error":"machine not found"}`; flyctl's
+  `internal/machine/leasable_machine.go` compares the same text). A Machine still listed as destroyed gives
+  `machine <id> has already been destroyed` (`internal/command/machine/destroy.go`). `fly volumes destroy --yes <id>`
+  does not get the volume first: `internal/command/volumes/destroy.go` wraps `failed destroying volume: ...` around
+  fly-go's `failed to destroy volume <id>: ...` (`flaps/flaps_volumes.go`), and the API's words for a missing volume
+  are `volume not found` (flyctl's `internal/build/imgsrc/ensure_builder.go` compares them). `rm` matches only
+  `machine not found` or `has already been destroyed` for a Machine and `volume not found` for a volume (any case);
+  any other failure (a timeout, a token without access, an app that is gone) still stops `rm`, with fly's words.
+- **The record shrinks as `rm` goes.** `fly_unmark` drops the id's line and its `made` mark together, so the record's
+  refill (a Machine or volume Fly no longer lists) asks only for what is still there.
+- **The name is taken before the question** with `mkdir` on the computer's folder (atomic: one of two runs gets
+  it). Its parents are checked as `make_password` checks them. `fly_free` runs at `EXIT` (bash runs it on exit and on
+  a fatal INT, TERM or HUP, with `/bin/bash` 3.2 and bash 5.3, checked), and after a no; it does nothing once the
+  record exists. `fly_guard` sets INT/TERM/HUP traps only after the record exists, and `open` (the only other `EXIT`
+  trap) is another command, so nothing replaces it.
+- **The time zone** is the launcher's `time_zone` (TZ when this host knows it, else what `/etc/localtime` links to),
+  passed as `--env=TZ=<zone>`, a Machine's environment as the Docker path's `-e TZ=` is the container's.
+- **`.dockerignore`:** flyctl reads `.dockerignore` from the folder it builds (`internal/build/imgsrc/archive.go`,
+  `readDockerignore`, moby's patterns), so `image/.dockerignore` serves both `docker build image/` and `fly machine
+  run .` in `image/`. `image/` has no subfolders, so the two root patterns are enough.
+- **The image's size** (2026-12-17), read from the public registry, with no Docker run: `ghcr.io/better-ade/computer:0.1.10`,
+  its `linux/amd64` manifest `sha256:4fd17a9f...` (the digest the release run 49705559944 pushed). Its six gzip layers
+  are 1,916,966,775 bytes (1.92 GB) compressed, the manifest's sizes; streamed through `gunzip` and counted, they are
+  5,339,871,744 bytes (5.34 GB, 4.97 GiB) of tar, which is about what the unpacked root filesystem takes (tar headers
+  add a little; a file a later layer replaces is counted twice). The release logs give no size (`tests/run.sh` shows
+  `test_image.sh`'s size line only on a failure). Fly's troubleshooting page says "Machines have an 8GB rootfs limit"
+  and "If your image exceeds this limit, the push fails", without saying packed or unpacked; "rootfs" reads as
+  unpacked, and 5.3 GB is under it either way. Fly bills a stopped Machine's rootfs, "defined by your OCI image ...
+  plus a few containerd tweaks" (pricing page), so the stopped cost is about 5.3 x $0.15 = $0.80/month. The 5.6 GB
+  of 22 November was that day's local arm64 image; 0.1.10's arm64 layers are 1.85 GB compressed.
+
 ## Could not confirm from the documentation (the owner check settles them)
 
 - The exact text `fly` prints when not signed in.
@@ -102,6 +141,7 @@ tests: the story's "Fix round 3"). The design points it adds:
   `setpriv`; as `ade` it uses `sudo -n`).
 - The owner and mode of a `--file-secret` file (the start step sets them).
 - That `fly machine list --json` has a `"state"` field per Machine (the Machines API object has one).
-- The amd64 image's size (the arm64 build is 5.6 GB; the limit is 8 GB).
+- That an image Fly's builder makes from `image/` is the size of the release's amd64 build (about 5.3 GB unpacked on
+  2026-12-17; the limit is 8 GB).
 - Whether the flyctl agent keeps its WireGuard session after `fly proxy` ends (the local listener on 127.0.0.1 does
   end; `fly agent stop` ends the agent).

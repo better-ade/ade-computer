@@ -62,6 +62,10 @@ fly_set() { local f="$(fly_rec "$1")"
     die 1 "cannot write $f"; }
 fly_made() { case ",$(fly_get "$1" made)," in *",$2,"*) return 0 ;; esac; return 1; }
 fly_mark() { local m; m="$(fly_get "$1" made)"; fly_made "$1" "$2" || fly_set "$1" made "${m:+$m,}$2"; }
+# fly_unmark <name> <machine|volume>: it is gone at Fly: its id leaves the record and made no longer names it
+fly_unmark() { local f m; f="$(fly_rec "$1")"; m=",$(fly_get "$1" made),"; m="${m//,$2,/,}"; m="${m#,}"; m="${m%,}"
+  ( umask 077; { grep -v -e "^$2=" -e '^made=' "$f"; printf 'made=%s\n' "$m"; } > "$f.new" ) && mv -f "$f.new" "$f" && chmod 600 "$f" ||
+    die 1 "cannot write $f"; }
 
 # --- ready: installed and signed in (one line each, exit 3) ------------------------------------------------------
 fly_ready() {
@@ -223,6 +227,11 @@ fly_half() { local v=""; ! fly_made "$1" volume || v=" (its volume costs money w
 # other failure does, once fly has made it; fly_unguard ends that
 fly_guard() { FLY_UP_NAME="$1"; trap 'fly_interrupted "$FLY_UP_NAME"' INT TERM HUP; }
 fly_unguard() { trap - INT TERM HUP; }
+# fly_free: the name up took (FLY_TAKEN) is given back unless its record was written: the password only if this run
+# made it, then the folder only if that leaves it empty
+fly_free() { [ -n "${FLY_TAKEN:-}" ] && [ ! -e "$FLY_TAKEN/fly" ] || return 0
+  [ "${FLY_TAKEN_PW:-0}" = 0 ] || rm -f -- "$FLY_TAKEN/password"
+  rm -f -- "$FLY_TAKEN/fly.new"; rmdir -- "$FLY_TAKEN" 2> /dev/null; FLY_TAKEN=""; return 0; }
 fly_interrupted() { local id app t; fly_stopping "$1"; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
   if [ -z "$id" ]; then
     t="$(mktemp "${TMPDIR:-/tmp}/ade-computer-fly-XXXXXX")" ||
@@ -236,7 +245,7 @@ fly_interrupted() { local id app t; fly_stopping "$1"; app="$(fly_get "$1" app)"
 
 # --- up -----------------------------------------------------------------------------------------------------------
 # fly_up <name> <cpus> <memory as given> <image or ""> <cpu kind> <home GB> <yes 0|1> <other options 0|1>
-fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc i
+fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" opts="$8" mb app org region out vol id price a rc i tz taken
   fly_name_ok "$n" || die 2 "--on fly: a Fly computer's name is 1 to 31 of a-z, 0-9 and -, not ending in - and without --: '$n' is not"
   [ -f "$(fly_rec "$n")" ] && { fly_up_again "$n" "$opts" "$yes"; return; }
   fly_valid '^(shared|performance)$' "$kind" || die 2 "--cpu-kind: shared or performance, not '$kind'"
@@ -254,11 +263,17 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   fly_valid "$FLY_RE_ORG" "$org" || die 2 "ADE_COMPUTER_FLY_ORG: an organisation slug is 1 to 63 of a-z, 0-9 and -, not '$org'"
   [ -n "$region" ] || die 2 "--on fly: name its region once: export ADE_COMPUTER_FLY_REGION=<three letters, such as ams> (fly platform regions lists them)"
   fly_valid "$FLY_RE_REGION" "$region" || die 2 "ADE_COMPUTER_FLY_REGION: a region is three letters a-z, such as ams, not '$region'"
-  [ ! -e "$(pwdir "$n")" ] || die 2 "$n is already a computer on this machine (ade-computer list); use another name for Fly"
+  taken="$n is already a computer on this machine, or another up of it is running (ade-computer list); use another name for Fly"
+  [ ! -e "$(pwdir "$n")" ] || die 2 "$taken"
   # a Docker computer of that name whose folder was removed (only asked when Docker answers here)
   if command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; then
     [ -z "$(drv_state "$n")" ] && ! drv_home_exists "$n" || die 2 "$n is already a computer on this machine (its container or home volume is there); use another name for Fly"; fi
   fly_ready
+  # the name is taken here, in one step (mkdir, never -p): a second up of it stops now, before its question; a run that
+  # ends before its record is written (a no, no terminal, Ctrl-C, a failure) gives it back (fly_free, at exit)
+  for i in "$HOME/.config" "$HOME/.config/ade" "$CONF"; do safe_dir "$i"; done
+  ( umask 077; mkdir "$(pwdir "$n")" ) 2> /dev/null || die 2 "$taken"
+  FLY_TAKEN="$(pwdir "$n")"; FLY_TAKEN_PW=0; trap fly_free EXIT
   app="ade-computer-$n-$(head -c 1024 /dev/urandom | LC_ALL=C tr -dc 'a-f0-9' | head -c 6)"
   fly_valid "$FLY_RE_APP" "$app" || die 1 "cannot make an app name for $n"
   price="$(fly_monthly "$kind" "$cpus" "$mb" "$region")"
@@ -272,9 +287,10 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   fly_price_lines "$region"
   if [ "$yes" = 0 ]; then
     fly_has_tty || die 2 "up --on fly asks before it spends money and there is no terminal to ask at; add --yes to create these"
-    fly_ask "Create them? Type yes:" || { say "nothing created"; return 0; }
+    fly_ask "Create them? Type yes:" || { fly_free; say "nothing created"; return 0; }
   else say "creating them (--yes)"; fi
   # the record first: a failure from here on leaves a half-made computer that list shows and rm removes
+  [ -e "$(pwdir "$n")/password" ] || FLY_TAKEN_PW=1
   make_password "$n"; chmod 600 "$(pwdir "$n")/password"
   fly_set "$n" driver fly; fly_set "$n" app "$app"; fly_set "$n" org "$org"; fly_set "$n" region "$region"
   fly_set "$n" cpus "$cpus"; fly_set "$n" memory "$mb"; fly_set "$n" kind "$kind"; fly_set "$n" home "$gb"; fly_set "$n" made ""
@@ -295,6 +311,7 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   a=(machine run --app="$app" --region="$region" --name="$app" --vm-cpu-kind="$kind" --vm-cpus="$cpus" --vm-memory="$mb"
     --volume="$FLY_VOLUME:/home/ade" --file-secret="$FLY_PW=$FLY_SECRET" --env="ADE_COMPUTER_PASSWORD_FILE=$FLY_PW"
     --restart=on-failure --metadata="ade_computer=$n")
+  tz="$(time_zone)"; [ -z "$tz" ] || a+=(--env="TZ=$tz")
   if [ -n "$img" ]; then "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null
   else ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null ); fi
   rc=$?
@@ -378,6 +395,13 @@ fly_stop() { local n="$1" app gb; fly_check "$n"; fly_ready; app="$(fly_get "$n"
   say "$n is stopped on Fly.io; its home volume (${gb:-?} GB) still costs money while it exists (\$$(fly_vol_monthly "${gb:-0}")/month), and so does the stopped Machine's root filesystem (\$$(fly_price_field rate rootfs_gb_month)/GB/month); ade-computer rm $n deletes them, ade-computer up $n starts it again"; }
 
 # --- rm: names everything, asks, deletes exactly those --------------------------------------------------------------
+# fly_destroy <what Fly says when it has no such thing (an ERE)> <fly's arguments>: 0 when fly deleted it, or failed
+# saying it has no such thing (a Machine or volume deleted in the dashboard, or by an rm that stopped part way: the
+# Machines API's 404 "machine not found" / "volume not found", which flyctl prints); else fly's words on stderr and 1
+fly_destroy() { local re="$1" out; shift
+  out="$("$FLY_CMD" "$@" < /dev/null 2>&1 > /dev/null)" && { [ -z "$out" ] || printf '%s\n' "$out" >&2; return 0; }
+  printf '%s\n' "$out" | grep -Eqi -- "$re" && return 0
+  [ -z "$out" ] || printf '%s\n' "$out" >&2; return 1; }
 fly_rm() { local n="$1" yes=0 app ids vols what i
   shift
   while [ $# -gt 0 ]; do case "$1" in
@@ -411,8 +435,12 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
     fly_has_tty || die 2 "rm asks first and there is no terminal to ask at; add --yes to delete $n's Machine, volume and app at Fly.io"
     fly_ask "$what Type yes:" || { say "nothing removed"; return 0; }
   else say "$what (--yes)"; fi
-  for i in $ids; do "$FLY_CMD" machine destroy --app="$app" --force -- "$i" < /dev/null > /dev/null || die 1 "fly could not delete the Machine $i; nothing after it was deleted (ade-computer rm $n again)"; done
-  for i in $vols; do "$FLY_CMD" volumes destroy --app="$app" --yes -- "$i" < /dev/null > /dev/null || die 1 "fly could not delete the volume $i; the app $app is kept (ade-computer rm $n again)"; done
+  for i in $ids; do fly_destroy 'machine not found|has already been destroyed' machine destroy --app="$app" --force -- "$i" ||
+      die 1 "fly could not delete the Machine $i; nothing after it was deleted (ade-computer rm $n again)"
+    [ "$i" != "$(fly_get "$n" machine)" ] || fly_unmark "$n" machine; done
+  for i in $vols; do fly_destroy 'volume not found' volumes destroy --app="$app" --yes -- "$i" ||
+      die 1 "fly could not delete the volume $i; the app $app is kept (ade-computer rm $n again)"
+    [ "$i" != "$(fly_get "$n" volume)" ] || fly_unmark "$n" volume; done
   if ! "$FLY_CMD" apps destroy --yes -- "$app" < /dev/null > /dev/null; then
     # an app whose create failed may never have been made: forgotten only when the organisation's list lacks it
     "$FLY_CMD" apps list --org="$(fly_get "$n" org)" --quiet < /dev/null 2> /dev/null > "$(pwdir "$n")/apps" ||

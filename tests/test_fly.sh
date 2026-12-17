@@ -45,6 +45,32 @@ sys.stdout.buffer.write(out); _, st = os.waitpid(pid, 0); sys.exit(os.waitstatus
 at() { local a="$1"; shift
   ADE_COMPUTER_FLY_ORG="$ORG" ADE_COMPUTER_FLY_REGION="$REG" ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 \
     python3 -I -c "$PTY" "$a" "$L" "$@" > "$TMP/out" 2>&1 < /dev/null; RC=$?; OUT="$(tr -d '\r' < "$TMP/out")"; ERR=""; }
+# at_held <answer> <h> <args>: as at, but at "Type yes:" it makes <h>.asked and answers only once <h>.go is there (at
+# most 60 s); the launcher's pid is in <h>.pid, all it showed in <h>.out
+PTYHELD='import os, sys, pty, signal, time
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+ans = sys.argv[1].encode() + b"\n"; h = sys.argv[2]; pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[3], sys.argv[3:])
+open(h + ".pid", "w").write(str(pid))
+out = b""; sent = False
+while True:
+    try: d = os.read(fd, 4096)
+    except OSError: break
+    if not d: break
+    out += d
+    if not sent and b"Type yes:" in out:
+        open(h + ".asked", "w").close(); t = time.time() + 60
+        while not os.path.exists(h + ".go") and time.time() < t: time.sleep(0.05)
+        try: os.write(fd, ans)
+        except OSError: pass
+        sent = True
+open(h + ".out", "wb").write(out); _, st = os.waitpid(pid, 0); sys.exit(os.waitstatus_to_exitcode(st))'
+at_held() { local a="$1" h="$2"; shift 2
+  ADE_COMPUTER_FLY_ORG="$ORG" ADE_COMPUTER_FLY_REGION="$REG" ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 \
+    python3 -I -c "$PTYHELD" "$a" "$h" "$L" "$@" > /dev/null 2>&1 < /dev/null; }
+# asked <h>: wait (at most 30 s) until the held launcher asks; 1 when it did not
+asked() { local i=0; until [ -e "$1.asked" ] || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1.asked" ]; }
 # the launcher in a process group of its own, Ctrl-C at its default (as at a terminal): `kill -s INT -- -<pid>` is a Ctrl-C
 PGRP='import os, sys, signal
 os.setpgid(0, 0); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
@@ -346,6 +372,76 @@ apps destroy --yes -- $app" ] || fail "rm of a half-made computer does not delet
     fail "stop takes a Machine whose metadata names another computer: exit $RC, $(calls | grep 'machine stop'), $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# round 4, finding 1: an rm that stopped part way (or a Machine deleted in Fly's dashboard) is finished by the next rm:
+# Fly saying it has no such id counts as done, and each id leaves the record once it is gone
+fly_rm_resumes() { T=fly_rm_resumes; local f0="$FAILS" app rec
+  fresh resume; up_fly web; app="$(app_of web)"; rec="$HOME/.config/ade/computers/web/fly"
+  # the volume delete fails once: the Machine is gone, the volume and the app are kept
+  echo 1 > "$FAKE_FLY_DIR/fail_next.volumes-destroy"; ac rm web --yes
+  [ "$RC" = 1 ] && printf '%s\n' "$ERR" | grep -q 'could not delete the volume vol_fake0123abcd' && [ ! -e "$FAKE_FLY_DIR/apps/$app/machine" ] &&
+    [ -e "$FAKE_FLY_DIR/apps/$app/volume" ] || fail "the first rm did not stop at the volume: exit $RC, $ERR"
+  grep -q '^machine=' "$rec" && fail "the record still names the Machine rm deleted: $(cat "$rec")"
+  grep -q '^volume=vol_fake0123abcd$' "$rec" || fail "the record no longer names the volume that is still there: $(cat "$rec")"
+  # rm again: the volume and the app are deleted, and the record with them
+  : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+  [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] && [ ! -e "$HOME/.config/ade/computers/web" ] ||
+    fail "a second rm does not finish what the first left: exit $RC, $ERR [$(calls | grep destroy)]"
+  [ "$(calls | grep destroy | sed "s/ $//")" = "volumes destroy --app=$app --yes -- vol_fake0123abcd
+apps destroy --yes -- $app" ] || fail "the second rm does not delete exactly the volume and the app: $(calls | grep destroy)"
+  # the Machine deleted by hand (Fly's dashboard): the record still names it, Fly says it has no such Machine
+  fresh resume2; up_fly hand; app="$(app_of hand)"; rm -f "$FAKE_FLY_DIR/apps/$app/machine" "$FAKE_FLY_DIR/apps/$app/state"
+  : > "$FAKE_FLY_DIR/calls"; ac rm hand --yes
+  [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] && [ ! -e "$HOME/.config/ade/computers/hand" ] ||
+    fail "rm stops at a Machine deleted by hand: exit $RC, $ERR [$(calls | grep destroy)]"
+  [ "$(calls | grep destroy | sed "s/ $//")" = "machine destroy --app=$app --force -- 0123456789abcd
+volumes destroy --app=$app --yes -- vol_fake0123abcd
+apps destroy --yes -- $app" ] || fail "rm of a computer whose Machine was deleted by hand: $(calls | grep destroy)"
+  # the volume deleted by hand too: the same
+  fresh resume3; up_fly both; app="$(app_of both)"; rm -f "$FAKE_FLY_DIR/apps/$app/machine" "$FAKE_FLY_DIR/apps/$app/state" "$FAKE_FLY_DIR/apps/$app/volume"
+  ac rm both --yes
+  [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] && [ ! -e "$HOME/.config/ade/computers/both" ] || fail "rm stops at a volume deleted by hand: exit $RC, $ERR"
+  # any other failure of a delete still stops rm there, with fly's words, and keeps the record
+  fresh resume4; up_fly keep; app="$(app_of keep)"; echo 1 > "$FAKE_FLY_DIR/fail_next.machine-destroy"; : > "$FAKE_FLY_DIR/calls"; ac rm keep --yes
+  [ "$RC" = 1 ] && [ "$(ncalls '^volumes destroy\|^apps destroy')" = 0 ] && [ -e "$FAKE_FLY_DIR/apps/$app/volume" ] &&
+    grep -q '^machine=0123456789abcd$' "$HOME/.config/ade/computers/keep/fly" || fail "a delete that failed for another reason is taken as done: exit $RC, $ERR [$(calls | grep destroy)]"
+  # a listing that fails still deletes nothing, whatever the record names
+  echo 1 > "$FAKE_FLY_DIR/rc.machine-list"; : > "$FAKE_FLY_DIR/calls"; ac rm keep --yes; rm -f "$FAKE_FLY_DIR/rc.machine-list"
+  [ "$RC" = 1 ] && [ "$(ncalls destroy)" = 0 ] || fail "rm deletes when it cannot list the Machines: exit $RC, $(calls | grep destroy)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# round 4, finding 3: two runs of up for one name at once: the second stops before its question; a run that ends before
+# its record is written (a no, no terminal, an interrupt) leaves the name free
+fly_up_twice() { T=fly_up_twice; local f0="$FAILS" h="$TMP/held" d lp s
+  fresh twice; d="$HOME/.config/ade/computers/web"
+  at_held no "$h" up web --on fly & lp=$!
+  asked "$h" || fail "the first up does not ask"
+  : > "$FAKE_FLY_DIR/calls"; ac up web --on fly --yes
+  [ "$RC" = 2 ] && [ -z "$(made)" ] && printf '%s\n' "$ERR" | grep -q 'another up of it is running' || fail "a second up of the name goes on: exit $RC, $ERR [$(made)]"
+  printf '%s\n' "$OUT" | grep -q 'creates, at Fly.io' && fail "the second up shows its plan: $OUT"
+  : > "$h.go"; wait "$lp"
+  grep -q 'nothing created' "$h.out" 2> /dev/null || fail "the first up was not answered no: $(cat "$h.out" 2> /dev/null)"
+  [ ! -e "$d" ] || fail "a no at the question leaves the name taken: $(ls -A "$d")"
+  # no terminal to ask at
+  ac up web --on fly; [ "$RC" = 2 ] && [ ! -e "$d" ] || fail "an up refused for want of a terminal leaves the name taken: exit $RC"
+  # ended (Ctrl-C, TERM) at its question
+  for s in INT TERM; do rm -f "$h".*; at_held no "$h" up web --on fly & lp=$!
+    if asked "$h"; then kill -s "$s" "$(cat "$h.pid")"; else fail "the up to interrupt ($s) does not ask"; fi; : > "$h.go"; wait "$lp"
+    [ ! -e "$d" ] || fail "an up ended ($s) at its question leaves the name taken: $(ls -A "$d")"; done
+  # a yes: made, and the name stays taken
+  at yes up web --on fly
+  [ "$RC" = 0 ] && [ -f "$d/fly" ] && [ -s "$d/password" ] || fail "a yes after all that does not make web: exit $RC, $OUT"
+  ac up web --on fly --yes; [ "$RC" = 0 ] && [ "$(made | grep -c '^apps create')" = 1 ] || fail "up of a computer that is up makes another: exit $RC, $(made)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# round 4, finding 4: the Machine gets the host's time zone, as a computer on this machine does (CT1)
+fly_time_zone() { T=fly_time_zone; local f0="$FAILS"
+  fresh tz; TZ=Europe/Amsterdam up_fly web
+  [ "$RC" = 0 ] && calls | grep '^machine run' | grep -q -- ' --env=TZ=Europe/Amsterdam ' || fail "the Machine does not get TZ: $(calls | grep '^machine run' | cut -c1-400)"
+  fresh tz2; TZ="" ADE_COMPUTER_LOCALTIME="$TMP/no-localtime" up_fly web
+  [ "$RC" = 0 ] || fail "no time zone stops up: exit $RC, $ERR"
+  calls | grep '^machine run' | grep -q -- '--env=TZ' && fail "a time zone is passed when none is known: $(calls | grep '^machine run' | cut -c1-400)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 fly_hostile() { T=fly_hostile; local f0="$FAILS" v f
   fresh hostile
   for v in "-x" "--app=evil" "a b" "\$(x)" "web;rm" "WEB" "wéb" "$(printf 'a\nb')" "$(printf 'a\tb')" "$(printf 'a\rb')"; do
@@ -399,5 +495,5 @@ fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_off_by_default; fly_preflight; fly_asks_before_spending; fly_no_public_address; fly_password_not_in_argv
-fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_hostile; fly_docs
+fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_time_zone; fly_hostile; fly_docs
 [ "$FAILS" = 0 ] && echo ok

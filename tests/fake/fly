@@ -9,6 +9,9 @@
 # exec_seconds (machine exec waits that long first), stop_seconds (machine stop waits that long first),
 # fail_next.<cmd>-<sub> (holds N: the next N such calls exit 1, nothing done), then.<cmd>-<sub> (a bash script run
 # after such a call). status --app=<app> fails with fly's "Could not find App" for an app it does not have. proxy --watch-stdin ends at the end of its standard input, as fly's does.
+# machine destroy and volumes destroy of an id the app does not have fail with flyctl's own words for a 404 from the
+# Machines API (flyctl internal/command/machine/select.go and destroy.go, internal/command/volumes/destroy.go;
+# fly-go flaps/flaps_machines.go and flaps_volumes.go; the API's "machine not found" and "volume not found").
 set -u
 F="${FAKE_FLY_DIR:?}"; mkdir -p "$F/apps" "$F/stdin"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
@@ -34,7 +37,8 @@ case "$key" in
   volumes-create) [ -d "$D" ] || exit 1; echo vol_fake0123abcd > "$D/volume"
     printf '{\n  "id": "vol_fake0123abcd",\n  "name": "%s",\n  "size_gb": 10\n}\n' "$(last "$@")" ;;
   volumes-list) [ -d "$D" ] || exit 1; if [ -e "$D/volume" ]; then printf '[\n  {\n    "id": "%s",\n    "name": "ade_home"\n  }\n]\n' "$(cat "$D/volume")"; else echo '[]'; fi ;;
-  volumes-destroy) [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$(last "$@")" ] || exit 1; rm -f "$D/volume" ;;
+  volumes-destroy) i="$(last "$@")"; [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$i" ] ||
+      { echo "Error: failed destroying volume: failed to destroy volume $i: volume not found" >&2; exit 1; }; rm -f "$D/volume" ;;
   machine-run) [ -d "$D" ] || exit 1; echo 0123456789abcd > "$D/machine"; echo started > "$D/state"
     W=metadata arg "$@" > "$D/meta"; echo "Machine started" ;;
   machine-list) [ -d "$D" ] || exit 1
@@ -46,7 +50,8 @@ case "$key" in
     esac ;;
   machine-stop) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/stop_seconds" ] || sleep "$(cat "$F/stop_seconds")"; [ -e "$F/stop_noop" ] || echo stopped > "$D/state" ;;
   machine-start) [ -e "$D/machine" ] || exit 1; echo started > "$D/state" ;;
-  machine-destroy) [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$(last "$@")" ] || exit 1; rm -f "$D/machine" "$D/state" ;;
+  machine-destroy) i="$(last "$@")"; [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$i" ] ||
+      { echo "Error: could not get machine $i: failed to get VM $i: machine not found" >&2; exit 1; }; rm -f "$D/machine" "$D/state" ;;
   machine-exec) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/exec_seconds" ] || sleep "$(cat "$F/exec_seconds")"; if [ -e "$F/health" ]; then cat "$F/health"; else echo healthy; fi ;;
   ips-list) [ -d "$D" ] || exit 1; if [ -e "$F/ips" ]; then cat "$F/ips"; else echo '[]'; fi ;;
   proxy-*) p="$(last "$@")"; p="${p%%:*}"; echo $$ > "$F/proxy.pid"; w=0; case " $* " in *" --watch-stdin "*) w=1 ;; esac

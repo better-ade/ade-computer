@@ -29,7 +29,7 @@ markup syd 1.269230769
 markup nrt 1.307692308
 markup yyz 1.115384615
 text the page's table (iad, ewr): shared-cpu-2x with 2GB $13.39/month, additional RAM $6.00/GB/month, performance-2x with 4GB $66.00/month
-text a stopped Machine: $0.15/GB/month of its root filesystem (this image is about 6 GB: about $0.90/month)
+text a stopped Machine: $0.15/GB/month of its root filesystem (this image, 0.1.10 on amd64, is about 5.3 GB unpacked on 2026-12-17: about $0.80/month)
 text a volume: $0.15/GB/month of its size, running, stopped or detached; scheduled snapshots are off
 text building the image on Fly's builders and keeping it in Fly's registry: no charge on that day
 text outbound data: $0.02/GB from North America and Europe; no public address is allocated, so none is billed

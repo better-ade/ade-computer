@@ -151,8 +151,13 @@ desktop).
   (`fly secrets import --stage`, the base64 password on standard input), the volume `ade_home` (`--scheduled-snapshots=false`),
   the Machine (`fly machine run`, named as the app, metadata `ade_computer=<name>`, `--restart=on-failure`, the image
   built by Fly's builder from `image/` unless `--image`), the password as the file `/run/ade-computer/password`
-  (`--file-secret`, with `ADE_COMPUTER_PASSWORD_FILE`). **No public address:** no `-p`, no services, no
+  (`--file-secret`, with `ADE_COMPUTER_PASSWORD_FILE`), and the host's time zone as `TZ` (`--env=TZ=<zone>`, as a
+  computer on this machine gets it; nothing when no zone is known). **No public address:** no `-p`, no services, no
   `fly ips allocate`; `fly ips list` is checked after the Machine is made, and an address stops it and fails `up`.
+- **One `up` per name:** after the checks and before its question, `up` takes the name by making the computer's
+  folder (`mkdir`, never `-p`); a second `up` of that name is refused then (exit 2). A run that ends before its
+  record is written (a no, no terminal, Ctrl-C, a failure) gives the name back: the folder goes, with the password
+  only if that run made it.
 - **In the Machine:** its command first unsets `ADE_COMPUTER_PW_B64` in its own shell, so nothing it starts
   inherits it (if Fly also puts it in the environment of the Machine's first process, root can still read it there);
   gives `/home/ade` and the password file to uid 1000; writes `/usr/local/bin/ade-computer-fly-health`; keeps a
@@ -178,7 +183,10 @@ desktop).
   6279, until Ctrl-C; its standard input is a pipe `open` holds (and no browser it opens), so the tunnel ends with
   `open`, however it ends. **shell:** `fly ssh console --user=root --command="su -l ade"`.
 - **stop** stops the Machine and says the volume (and the stopped Machine's root filesystem) still costs money.
-  **rm** names the Machine, the volume and the app, asks, and deletes exactly those; `--keep-home` is refused.
+  **rm** names the Machine, the volume and the app, asks, and deletes exactly those; `--keep-home` is refused. A
+  Machine or volume Fly says it does not have (flyctl's `machine not found`, `has already been destroyed`,
+  `volume not found`) counts as deleted, and each one deleted leaves the record (its id and its `made` mark), so a
+  second `rm` finishes one that stopped part way. Any other failure stops `rm` there, with fly's words.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`.
 - **Exit codes** as for Docker, with fly in Docker's place: 1 fly failed (or a record is not one); 3 fly missing or
   not signed in.

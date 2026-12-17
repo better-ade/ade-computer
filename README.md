@@ -330,8 +330,9 @@ there yourself (images are shared within an organisation). Without a terminal `u
 - **What it costs** (Fly's pricing page on 2026-11-22, kept in `lib/fly-prices.txt` and printed before `up` creates
   anything): about $25.40 per 30 days while the default Machine runs in iad or ewr (other regions up to about 1.6
   times that; `performance` with 2 CPUs and 4 GB: $66.00); the volume $0.15/GB/month, $1.50 for 10 GB, running,
-  stopped or detached; a stopped Machine $0.15/GB/month of its root filesystem (about $0.90 for this image). So a
-  stopped computer **still costs money** (about $2.40 a month) until `rm`. Check Fly's pricing page for today's price.
+  stopped or detached; a stopped Machine $0.15/GB/month of its root filesystem (about $0.80 for this image: 0.1.10 on
+  amd64 is about 5.3 GB unpacked, measured on 2026-12-17). So a stopped computer **still costs money** (about $2.30 a
+  month) until `rm`. Check Fly's pricing page for today's price.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`, no `rm --keep-home`.
 - **Where it is recorded:** `~/.config/ade/computers/<name>/fly` (0600): the app, organisation, region, sizes and
   ids, written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm`
