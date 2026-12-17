@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.11
 
 - Computers on Fly.io (PC4): `up <name> --on fly` makes a Fly app, Machine and home volume in the organisation and
   region the owner names (`ADE_COMPUTER_FLY_ORG`, `ADE_COMPUTER_FLY_REGION`), with no public address, after saying
