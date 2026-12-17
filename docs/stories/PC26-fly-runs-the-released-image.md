@@ -1,6 +1,7 @@
 # PC26: Fly computers run the released image, and a hung Docker stops nothing
 
-Status: **Approved** (2026-12-17, the owner: "yes please", to build PC26 as written).
+Status: **Done** (2026-12-17, reviewer's gate green on 9b90261; record below). Approved 2026-12-17 (the owner: "yes
+please", to build PC26 as written). The owner check (a real Fly.io account) is still the owner's.
 Risk: **high** (it changes the image that runs on the owner's Fly.io account, on machines that cost money).
 Verification: `bash tests/run.sh`.
 After: PC4 (Fly driver, 0.1.11).
@@ -97,3 +98,64 @@ FLY_RE_IMAGE='^registry\.fly\.io/[a-z0-9][a-z0-9._/:@-]{0,237}$'
 - Deleting the builder app the 2026-12-17 test left behind.
 - The dated image size in `lib/fly-prices.txt` (0.1.10).
 - The hosted service (SV epic, ade-computer#35).
+
+## Verification record
+- 2026-12-17, the reviewer, on 9b90261 (on 09c63e4 and b185db3). The gate, `bash tests/run.sh`
+  (`ADE_COMPUTER_IMAGE_TESTS` unset), exit 0 in 289 s, with scratch `fly` and `flyctl` first on PATH that log and exit 1.
+  Their log stayed empty, here and in every check below: no real fly or flyctl ran, and no account or token was used.
+  ```
+  ok    test_desktop_mcp.sh: 11 ran, 8 skipped
+  ok    test_fly.sh: 21 ran, 0 skipped
+  ok    test_image.sh: 0 ran, 17 skipped
+  ok    test_launcher.sh: 21 ran, 2 skipped
+  ok    test_publish.sh: 5 ran, 0 skipped
+  ok    test_schedules.sh: 9 ran, 0 skipped
+  ok    test_static.sh: 21 ran, 0 skipped
+  ok
+  ```
+- CI on #36, head 9b90261: `ci / verify` passed in 30m36s (run 50023980118, `ADE_COMPUTER_IMAGE_TESTS=1`, ubuntu-24.04).
+  Nothing was skipped: test_desktop_mcp.sh 19 ran, test_fly.sh 21, test_image.sh 17, test_launcher.sh 23,
+  test_publish.sh 5, test_schedules.sh 9, test_static.sh 21.
+- Each criterion's test fails when its part of the change is undone. Each mutation is one change on a copy of 9b90261,
+  with only the named tests run. The unchanged copy gives 0 FAIL.
+  | Change | Fails | AC |
+  |---|---|---|
+  | the default image without the VERSION check | `fly_released_image` | 1, 2 |
+  | the default path runs in `image/` | `fly_released_image` | 1 |
+  | a looser ghcr.io pattern | `fly_hostile` | 4 |
+  | `--build` not handed to `fly_up` | `fly_build_option` | 3 |
+  | no KILL after the TERM | `docker_hangs_local` | 7 |
+  | no `set -m` | `docker_hangs_local`, `docker_hangs_list`, `docker_hangs_fly_up` | 5, 6, 7 |
+  | `drv_ready` in `fly_up` | `docker_hangs_fly_up` | 6 |
+  | a second `docker info`, and no check of the wait | `docker_info_one_place` | 8 |
+- AC 9 (`docs_fly_image`): README, `.ade/context/computer.md` and CHANGELOG were read against the code, and they match.
+- Checks against the fakes, under /bin/bash 3.2 and bash 5, with the wait at 1 s, for a hung `docker info` that honours
+  TERM and for one that ignores it:
+  - local `up` and `list`: exit 3 within 3 s, with one line;
+  - `list` with Fly computers: the rows and one line;
+  - `up --on fly`: it goes on.
+  In every case no docker process was left, and no "Terminated" or job-control line was printed. Under a pty the
+  "Type yes:" question still works after `set -m`. With the wait at 20 s, INT, TERM and HUP end the run with 130, 143
+  and 129 and leave nothing. The default path's question names `ghcr.io/better-ade/computer:0.1.11` and says "nothing is
+  built". `--build` says "built by Fly's builder".
+- Review (high): the thorough review of b185db3..9b90261 and one adversarial pass. No material flaw. Findings, all
+  minor, are listed by harm:
+  1. The wait counts loop turns (`sleep 0.1`), not the clock, so it runs past `ADE_COMPUTER_DOCKER_WAIT`. Measured:
+     - the default 10 s: 11.0 to 12.0 s for a docker that honours TERM, and 13.1 to 13.5 s for one that ignores it;
+     - 60 s: 69.7 s.
+     The bound in ACs 5 and 7 is tested at 1 s only. The fix is a deadline on `$SECONDS`, plus a test at a larger wait.
+  2. `lib/fly-prices.txt:34` ("building the image on Fly's builders ... no charge on that day") is still printed on
+     the default path, where nothing is built. It is free, so there is no money harm, but the line misleads. The fix
+     is to print it only with `--build`.
+  3. Ctrl-\ (QUIT) during the wait exits 131 and leaves `docker info` running in its own group. Before PC26 the
+     process shared the terminal's group. The fix is to trap QUIT as INT is trapped.
+  4. Some paths make the app and the volume, then fail at `machine run` and leave a half-made computer until `rm`:
+     - a checkout whose VERSION is not published yet (the window between a VERSION bump on main and the release);
+     - `--image` naming a release older than Fly support.
+  5. `--image ""` on Fly quietly runs the released image instead of refusing.
+  6. `trap - INT TERM HUP` resets to the default and does not restore a caller's trap. No caller sets one today.
+  7. The builder's stated leftovers:
+     - pid or group reuse in `kill -0`;
+     - an INT between `&` and `DOCKER_PID=$!`;
+     - a plugin that leaves the group (a `setsid` child is left; confirmed);
+     - a docker stuck in D state.
