@@ -3,13 +3,17 @@
 # health, labels as key=value lines; optional mounts, env and diff), v/<volume>, n/<network> and i/<saved image>.
 # Every call is appended to calls, one line, each argument space-separated as given. FAKE_DOCKER_DIR/down makes `info`
 # fail (Docker not running); FAKE_DOCKER_DIR/fail_run_created makes `run` fail after it created the container, as a
-# real failed start does.
+# real failed start does. FAKE_DOCKER_DIR/hang makes `info` hang (a Docker that does not answer): it waits 30 s on a
+# child of its own, after it appends "<its pid> <the child's pid>" to hang.pids; when hang holds ignore-term, both
+# ignore TERM, so only KILL ends them.
 set -u
 F="${FAKE_DOCKER_DIR:?}"; mkdir -p "$F/c" "$F/v" "$F/n"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
 label() { sed -n "s/^$2=//p" "$F/c/$1/labels" 2> /dev/null; }
 case "${1:-}" in
-  info) [ ! -e "$F/down" ] ;;
+  info) if [ -e "$F/hang" ]; then [ "$(cat "$F/hang")" != ignore-term ] || trap '' TERM
+      sleep 30 & echo "$$ $!" >> "$F/hang.pids"; wait; fi
+    [ ! -e "$F/down" ] ;;
   inspect)
     [ "$2" = -f ] || exit 1; fmt="$3"; c="$4"; [ -d "$F/c/$c" ] || exit 1
     case "$fmt" in

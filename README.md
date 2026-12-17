@@ -227,7 +227,11 @@ as the system records it, in any capitals), the launcher's store, `~/.config`, `
 and prints its address; on a stopped one it starts it again, same home. Either way a computer keeps the options it was
 made with (`rm` and `up` again to change them). `stop`, `rm` and `shell` act only on computers this launcher made here.
 
-Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing or not running; 4 no such computer.
+Exit codes: 0 done; 1 Docker failed; 2 usage or an input refused; 3 Docker missing, not running or not answering; 4 no
+such computer. `ADE_COMPUTER_DOCKER_WAIT` is how many seconds the launcher waits for `docker info` to answer (1 to 120,
+default 10): a Docker that has not answered by then (a hung Docker Desktop) counts as not answering, and the `docker`
+the launcher started is ended. Local commands then exit 3 and say to restart Docker; `list` still lists the computers
+on Fly.io, and `up --on fly` goes on.
 
 ### One computer, many engagements
 
@@ -306,12 +310,16 @@ bin/ade-computer rm demo --forget        # only when rm says Fly has no app of d
 
 What `up --on fly` makes, in your organisation and region: one Fly app `ade-computer-<name>-<6 hex>` (app names are
 global on Fly), one Machine (`shared-cpu-2x`, 4096 MB unless `--cpus`, `--memory`, `--cpu-kind performance`) and one
-10 GB volume `ade_home` at `/home/ade` (`--home-size`; Fly's scheduled snapshots off). The image is built by Fly's
-builder from this repo's `image/` (Fly's Machines are x86_64; nothing is pushed from here and nothing is made public).
-The build may run on Depot's builders (Fly's default builder service) or on a Fly builder app (`fly-builder-...`)
-that Fly makes in your organisation and keeps after the build; building is free on the day of the prices below.
-`--image` takes only an image in Fly's registry, `registry.fly.io/<an app of your organisation>:<tag>`, that you put
-there yourself (images are shared within an organisation). Without a terminal `up` refuses unless `--yes`.
+10 GB volume `ade_home` at `/home/ade` (`--home-size`; Fly's scheduled snapshots off). Fly runs the released image of
+this launcher's version, `ghcr.io/better-ade/computer:<version>` (public, with an x86_64 build, as Fly's Machines are;
+a release never replaces a published version): Fly downloads it, nothing is built and nothing is pushed from here.
+`--image` takes another release (`ghcr.io/better-ade/computer:<x.y.z>`), a digest of one
+(`ghcr.io/better-ade/computer@sha256:<64 hex>`), or an image in Fly's registry,
+`registry.fly.io/<an app of your organisation>:<tag>`, that you put there yourself (images are shared within an
+organisation); nothing else. `--build` is for an image not released yet: Fly's builder builds this repo's `image/`,
+on Depot's builders (Fly's default builder service) or on a Fly builder app (`fly-builder-...`) that Fly makes in your
+organisation and keeps after the build; building is free on the day of the prices below. `up` refuses `--build` with
+`--image`, and without `--on fly`. Without a terminal `up` refuses unless `--yes`.
 `up` of a stopped Fly computer shows what it costs while it runs and asks too.
 
 - **No public address:** no IP is allocated and no public service is declared; every `up` checks `fly ips list` and
@@ -357,16 +365,17 @@ This needs your Fly.io account and costs a little (cents for an hour). From a cl
 
 1. `fly auth login` (in your browser), then `fly auth whoami` shows you.
 2. `export ADE_COMPUTER_FLY_ORG=<your org slug> ADE_COMPUTER_FLY_REGION=<a region near you>`.
-3. `bin/ade-computer up demo --on fly`: read what it creates and the price, type `yes`. The first time, Fly's builder
-   builds the image (several minutes); `up` ends with `demo is up on Fly.io`.
+3. `bin/ade-computer up demo --on fly`: read what it creates and the price (it names
+   `ghcr.io/better-ade/computer:<version>`), type `yes`. Fly downloads the image first (note how long the first start
+   takes); `up` ends with `demo is up on Fly.io`.
 4. `fly ips list --app=<the app it named>` shows no address.
 5. `bin/ade-computer open demo`: open the `http://127.0.0.1:...` address it prints, type the password from
    `~/.config/ade/computers/demo/password`, see the desktop. Ctrl-C ends the tunnel.
 6. `bin/ade-computer shell demo`: `whoami` says `ade`; `exit`.
 7. `bin/ade-computer stop demo`, then `bin/ade-computer list` shows it `stopped`.
 8. `bin/ade-computer rm demo`, type `yes`.
-9. In Fly's dashboard, the organisation has no `ade-computer-demo-...` app, Machine or volume left
-   (`fly apps list` agrees).
+9. In Fly's dashboard, the organisation has no `ade-computer-demo-...` app, Machine or volume left, and no new
+   `fly-builder-...` app (`fly apps list` agrees).
 
 ## Checks
 

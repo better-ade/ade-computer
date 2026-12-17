@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Fly computers run the released image (PC26): with no `--image`, `up <name> --on fly` runs
+  `ghcr.io/better-ade/computer:<VERSION>`, which Fly downloads; nothing is built and no builder app is made. The
+  question names the image. `--image` also takes `ghcr.io/better-ade/computer:<x.y.z>` and
+  `ghcr.io/better-ade/computer@sha256:<64 hex>`. `--build` keeps the old path (Fly's builder builds `image/`), for an
+  image not released yet. A `VERSION` that is not x.y.z refuses `up --on fly` before anything is made.
+- A hung Docker stops nothing (PC26): every `docker info` waits at most `ADE_COMPUTER_DOCKER_WAIT` seconds (1 to 120,
+  default 10), then ends the `docker` it started. `list` still lists the computers on Fly.io, `up --on fly` goes on,
+  and local commands exit 3 and say to restart Docker.
+
 ## 0.1.11
 
 - Computers on Fly.io (PC4): `up <name> --on fly` makes a Fly app, Machine and home volume in the organisation and

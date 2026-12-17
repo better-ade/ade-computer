@@ -277,6 +277,27 @@ up_limits_and_no_docker() { T=up_limits_and_no_docker; local f0="$FAILS" v
   rm -f "$FAKE_DOCKER_DIR/fail_run_created"; ac up web5 --image ade-computer:dev; [ "$RC" = 0 ] || fail "up after a failed run fails: $ERR"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC26 AC7: a Docker that does not answer (tests/fake/docker, hang): a local up and a local list exit 3 with one line
+# that says to restart Docker, within the wait plus 3 s, and no docker process they started is left (one that ignores
+# TERM too); nothing but `docker info` was asked
+docker_hangs_local() { T=docker_hangs_local; local f0="$FAILS" t c h i p left
+  for c in "up web1 --image ade-computer:dev" "list"; do
+    for h in "" ignore-term; do
+      fresh hang; printf '%s' "$h" > "$FAKE_DOCKER_DIR/hang"; t=$SECONDS
+      # shellcheck disable=SC2086
+      ADE_COMPUTER_DOCKER_WAIT=1 ac $c
+      [ $((SECONDS - t)) -le 3 ] || fail "$c took $((SECONDS - t)) s with a hung Docker ($h) and a wait of 1 s"
+      [ "$RC" = 3 ] && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] && printf '%s\n' "$ERR" | grep -q 'Docker does not answer.*restart Docker' ||
+        fail "$c with a hung Docker ($h): exit $RC, $ERR"
+      [ -s "$FAKE_DOCKER_DIR/hang.pids" ] || fail "the fake docker did not hang"
+      i=0; while :; do left=""
+        for p in $(cat "$FAKE_DOCKER_DIR/hang.pids" 2> /dev/null); do ! kill -0 "$p" 2> /dev/null || left="$left $p"; done
+        [ -n "$left" ] && [ "$i" -lt 20 ] || break; sleep 0.1; i=$((i + 1)); done
+      [ -z "$left" ] || fail "$c ($h) left a docker process running:$left"
+      [ -z "$(calls | grep -v '^info $')" ] || fail "$c asked Docker for more than info: $(calls | grep -v '^info $' | head -2)"
+    done; done
+  [ "$FAILS" = "$f0" ] && pass; }
+
 two_computers_real() { T=two_computers_real; local f0="$FAILS" img a b pa pb pwa pwb n
   if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then echo "skip $T (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; return; fi
   img="${ADE_COMPUTER_TEST_IMAGE:-ade-computer-test-image:pc2}"
@@ -540,6 +561,6 @@ save_real() { T=save_real; local f0="$FAILS" img a b base saved SR
   [ "$FAILS" = "$f0" ] && pass; }
 
 up_names; up_localhost_only; up_shares_nothing_unasked; up_password_file; up_time_zone; up_twice; list_no_secret; rm_asks
-up_limits_and_no_docker; two_computers_real
+up_limits_and_no_docker; docker_hangs_local; two_computers_real
 up_task; up_ephemeral; save_commits; save_refuses_password; up_from_saved; images_list; rmi_asks; saved_stays_local; owned_only; saved_repo_names; saved_readme; save_real
 [ "$FAILS" = 0 ] && echo ok

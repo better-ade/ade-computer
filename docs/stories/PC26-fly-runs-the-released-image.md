@@ -1,6 +1,6 @@
 # PC26: Fly computers run the released image, and a hung Docker stops nothing
 
-Status: **Draft** (2026-12-17), waiting for the owner's yes.
+Status: **Approved** (2026-12-17, the owner: "yes please", to build PC26 as written).
 Risk: **high** (it changes the image that runs on the owner's Fly.io account, on machines that cost money).
 Verification: `bash tests/run.sh`.
 After: PC4 (Fly driver, 0.1.11).
