@@ -23,7 +23,7 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
 | 7 | Stop, start, destroy, list | `fly machine stop [<id>] -a --timeout`, `fly machine start`, `fly machine destroy --force`, `fly apps destroy <app> --yes` (deletes "Machines, Fly Volumes, IP addresses, secrets, Docker images" and snapshots), `fly machine list -a <app> --json\|--quiet`, `fly apps list -o <org> --json`, `fly volumes list -a <app> --json`. Ours: app name prefix `ade-computer-`, metadata `ade_computer=<name>` on the Machine. States: `created`, `started`, `stopped`, `suspended`, `failed`, ... | https://fly.io/docs/flyctl/machine-stop/, https://fly.io/docs/flyctl/machine-destroy/, https://fly.io/docs/flyctl/apps-destroy/, https://docs.fly.io/apps/delete, https://fly.io/docs/flyctl/machine-list/, https://fly.io/docs/flyctl/apps-list/, https://docs.fly.io/machines/machine-states |
 | 8 | Prices on 2026-11-22 (iad, ewr) | shared-cpu-2x with 2GB $13.39/month; additional RAM $6.00/GB/month; performance-2x with 4GB $66.00/month; stopped Machine $0.15/GB/month of rootfs; volume $0.15/GB/month; snapshots $0.08/GB/month (first 10 GB free); dedicated IPv4 $2/month (none used); builders and registry storage no charge. The page's calculator: $8.465e-7 per shared vCPU-second, 0.25 GB RAM included per shared vCPU, $2.316e-6 per GB-second of extra RAM, times a region markup (1 in iad/ewr, up to 1.615 in gru). So shared-cpu-2x with 4GB is $25.40 per 30 days running. | https://fly.io/docs/about/pricing/ |
 | 8 | Shared CPUs throttle | shared vCPU: 5 ms per 80 ms period (6.25%) baseline, bursts from a balance of up to 500 s; performance: 100%. | https://docs.fly.io/machines/cpu-performance |
-| 9 | Signed in or not | `fly auth whoami` "Show the currently authenticated user" (`--json`). The text it prints when not signed in is not documented; the driver uses its exit code only and never prints its output. `fly auth token` is never used. | https://fly.io/docs/flyctl/auth-whoami/, https://docs.fly.io/security/tokens |
+| 9 | Signed in or not | `fly auth whoami` "Show the currently authenticated user" (`--json`). The text it prints when not signed in is not documented; the driver takes a failure, or no output, as not signed in. Signed in, it prints the email address of the account (flyctl's source; fix round 5), which `up` records as the computer's `account` and `rm` compares; the driver prints it only when it is an email address. `fly auth token` is never used. | https://fly.io/docs/flyctl/auth-whoami/, https://docs.fly.io/security/tokens |
 
 ## Decisions
 
@@ -64,7 +64,7 @@ Fly's own documentation; nothing here was tried against a Fly.io account (that i
 - **Names:** app `ade-computer-<name>-<6 random hex>` (app names are global across Fly), Machine name = app name,
   metadata `ade_computer=<name>`. A Fly computer's name: 1 to 31 of a-z, 0-9 and `-`, not ending in `-`, no `--`.
 - **Local record:** `~/.config/ade/computers/<name>/fly` (folder 0700, file 0600): `driver`, `app`, `org`, `region`,
-  sizes, `made` (what exists at Fly), `machine` and `volume` ids. Written before anything is created, so a half-made
+  `account` (fix round 5), sizes, `made` (what exists at Fly), `machine` and `volume` ids. Written before anything is created, so a half-made
   computer is listed and removable. No token, no password.
 - **Health:** the image's `HEALTHCHECK` is Docker's; on Fly the launcher runs `ade-computer-health` with
   `fly machine exec` until it says `healthy` (10 minutes at most: the first start follows the build).
@@ -133,9 +133,42 @@ Six findings (tests: the story's "Fix round 4"). The design points:
   plus a few containerd tweaks" (pricing page), so the stopped cost is about 5.3 x $0.15 = $0.80/month. The 5.6 GB
   of 22 November was that day's local arm64 image; 0.1.10's arm64 layers are 1.85 GB compressed.
 
+## Fix round 5 (2026-12-17, owner-approved that day)
+One finding (money): when fly could not list an app's Machines and `fly status` said "Could not find App", `rm`
+forgot the local record and said nothing was made. Signed in to another Fly account, which cannot see the app, that
+forgot an app still billing in the first. The branch stays (`up` marks the app made before `apps create`, so an app
+whose create failed has a record), but it is now for the account that made it only. Tests: the story's "Fix round 5".
+- **What `fly auth whoami` prints.** Read in flyctl's source (superfly/flyctl at 654f4859,
+  `internal/command/auth/whoami.go`), not tried against an account: its help says it prints "the email address of the
+  user, or the identity of the token, that fly is authenticated as", and `runWhoAmI` prints `user.Email` with
+  `fmt.Fprintln` (one line) from fly-go's `GetCurrentUser` (fly-go at c4501e25, `resource_user.go`: the GraphQL
+  `viewer`'s `email`, for a user and for a token, a Macaroon). `fly_ready` keeps that line (`FLY_WHO`; standard
+  error is dropped, as before). Success with nothing printed counts as not signed in (exit 3), for every command.
+- **The pattern** `FLY_RE_ACCOUNT`: `^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`,
+  checked by `fly_valid` (`LC_ALL=C`, one line, printable characters only). It is an email address as people have
+  them: a local part of letters, digits and `._%+-` (64 at most, as RFC 5321), one `@`, a domain of letters, digits,
+  dots and hyphens that starts and ends with a letter or digit (253 at most). It starts with a letter or digit, so it
+  never reads as an option, and has no space, quote, `=`, `/`, `\`, control character or newline, so the record keeps
+  one `key=value` per line and `fly_check` passes it. Quoted local parts and non-ASCII addresses are refused: `up`
+  stops before it takes the name or asks (exit 3), so nothing is made that the record could not hold. The account is
+  never given to `fly`; it is only compared and printed.
+- **The rule in `rm`.** When fly cannot list the Machines and `fly status --app` says "Could not find App", the record
+  is forgotten only if its `account` is exactly (case and all) what `fly auth whoami` prints now. Anything else (another
+  account, or a record from before this round with no `account`) exits 1, deletes nothing, keeps the record, names
+  the account that made it (when known) and the one signed in, and says to sign in to the first and run `rm` again.
+  A difference in case only stops `rm`, the safe side. The message on success says what is known: "the Fly account X
+  has no app Y (its create failed, or it was deleted by hand); the local record of N is removed", not that nothing
+  was made.
+- **What did not change.** The other ways `rm` ends without Fly (a record never marked as having made the app), the
+  listing that fails without "Could not find App", and the apps-list check before `apps destroy` are as in round 4;
+  no other command reads `account`. The fake `fly` now keeps an account per app (the one signed in when it was
+  made) and, like Fly, answers "Could not find App" to every other account.
+
 ## Could not confirm from the documentation (the owner check settles them)
 
 - The exact text `fly` prints when not signed in.
+- What `fly auth whoami` prints when fly uses a token (`FLY_API_TOKEN`) rather than a login: the token's `email` is
+  the server's; if it is not an email address, `up` stops (exit 3) with nothing made.
 - The exact text `fly status` prints for an app that does not exist (the driver looks for "Could not find App").
 - Whether a Machine runs the image's `USER ade` (the start step works either way: as root it drops to uid 1000 with
   `setpriv`; as `ade` it uses `sudo -n`).

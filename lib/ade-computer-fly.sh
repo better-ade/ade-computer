@@ -29,6 +29,9 @@ FLY_RE_APP='^ade-computer-[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?-[0-9a-f]{6}$'
 FLY_RE_MACHINE='^[0-9a-f]{8,20}$'
 FLY_RE_VOLUME='^vol_[a-z0-9]{4,40}$'
 FLY_RE_IMAGE='^registry\.fly\.io/[a-z0-9][a-z0-9._/:@-]{0,237}$'
+# the Fly account (what fly auth whoami prints: the email address it is signed in as): never given to fly, only
+# recorded by up and compared by rm; no space, quote, = or control character, so it is one key=value line
+FLY_RE_ACCOUNT='^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
 fly_valid() { printf '%s' "$2" | LC_ALL=C grep -Eq -- "$1" && [ "$(printf '%s' "$2" | wc -l | tr -d ' ')" = 0 ] &&
   [ "$(printf '%s' "$2" | LC_ALL=C tr -d '\040-\176' | wc -c | tr -d ' ')" = 0 ]; }
 fly_name_ok() { fly_valid "$FLY_RE_NAME" "$1" && case "$1" in *--*) false ;; *) true ;; esac; }
@@ -39,7 +42,8 @@ fly_rec() { printf '%s/fly' "$(pwdir "$1")"; }
 fly_key_re() { case "$1" in
     app) echo "$FLY_RE_APP" ;; org) echo "$FLY_RE_ORG" ;; region) echo "$FLY_RE_REGION" ;; machine) echo "$FLY_RE_MACHINE" ;;
     volume) echo "$FLY_RE_VOLUME" ;; made) echo '^[a-z,]{0,40}$' ;; cpus) echo '^[0-9]{1,2}$' ;; memory) echo '^[0-9]{3,6}$' ;;
-    kind) echo '^(shared|performance)$' ;; home) echo '^[0-9]{1,3}$' ;; driver) echo '^fly$' ;; *) return 1 ;; esac; }
+    kind) echo '^(shared|performance)$' ;; home) echo '^[0-9]{1,3}$' ;; driver) echo '^fly$' ;; account) echo "$FLY_RE_ACCOUNT" ;;
+    *) return 1 ;; esac; }
 # fly_check <name>: every line of the record is a known key with a value of its pattern, or the launcher stops here
 # (a changed record cannot hand fly an option); every command on a Fly computer checks it first
 fly_check() { local f k v re line seen=" "; f="$(fly_rec "$1")"
@@ -68,10 +72,15 @@ fly_unmark() { local f m; f="$(fly_rec "$1")"; m=",$(fly_get "$1" made),"; m="${
     die 1 "cannot write $f"; }
 
 # --- ready: installed and signed in (one line each, exit 3) ------------------------------------------------------
+# FLY_WHO: what fly auth whoami prints, the account fly is signed in as (flyctl prints its email address on a line of
+# its own); nothing printed counts as not signed in. It is never printed unless it is an account (fly_who_shown).
+FLY_WHO=""
 fly_ready() {
   command -v "$FLY_CMD" > /dev/null 2>&1 || die 3 "fly (flyctl) is not installed; install it (https://fly.io/docs/flyctl/install/), run fly auth login, then try again"
-  "$FLY_CMD" auth whoami < /dev/null > /dev/null 2>&1 || die 3 "you are not signed in to Fly.io (fly auth whoami fails); run fly auth login yourself, then try again"
+  FLY_WHO="$("$FLY_CMD" auth whoami < /dev/null 2> /dev/null)" || die 3 "you are not signed in to Fly.io (fly auth whoami fails); run fly auth login yourself, then try again"
+  [ -n "$FLY_WHO" ] || die 3 "you are not signed in to Fly.io (fly auth whoami names no account); run fly auth login yourself, then try again"
 }
+fly_who_shown() { if fly_valid "$FLY_RE_ACCOUNT" "$FLY_WHO"; then printf '%s' "$FLY_WHO"; else printf 'an account fly auth whoami does not give as an email address'; fi; }
 
 # --- prices: lib/fly-prices.txt, never fetched -------------------------------------------------------------------
 fly_price_field() { awk -v k="$1" -v n="$2" '$1 == k && $2 == n { print $3; exit }' "$FLY_PRICES"; }
@@ -269,6 +278,8 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   if command -v "$DOCKER" > /dev/null 2>&1 && "$DOCKER" info > /dev/null 2>&1; then
     [ -z "$(drv_state "$n")" ] && ! drv_home_exists "$n" || die 2 "$n is already a computer on this machine (its container or home volume is there); use another name for Fly"; fi
   fly_ready
+  # the account is recorded (rm compares it), so it must be one record line: else up stops here, before anything is made
+  fly_valid "$FLY_RE_ACCOUNT" "$FLY_WHO" || die 3 "fly auth whoami does not print an email address up can record as the Fly account that makes $n (one line, such as you@example.com); sign in with fly auth login, then try again"
   # the name is taken here, in one step (mkdir, never -p): a second up of it stops now, before its question; a run that
   # ends before its record is written (a no, no terminal, Ctrl-C, a failure) gives it back (fly_free, at exit)
   for i in "$HOME/.config" "$HOME/.config/ade" "$CONF"; do safe_dir "$i"; done
@@ -292,7 +303,7 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   # the record first: a failure from here on leaves a half-made computer that list shows and rm removes
   [ -e "$(pwdir "$n")/password" ] || FLY_TAKEN_PW=1
   make_password "$n"; chmod 600 "$(pwdir "$n")/password"
-  fly_set "$n" driver fly; fly_set "$n" app "$app"; fly_set "$n" org "$org"; fly_set "$n" region "$region"
+  fly_set "$n" driver fly; fly_set "$n" app "$app"; fly_set "$n" org "$org"; fly_set "$n" region "$region"; fly_set "$n" account "$FLY_WHO"
   fly_set "$n" cpus "$cpus"; fly_set "$n" memory "$mb"; fly_set "$n" kind "$kind"; fly_set "$n" home "$gb"; fly_set "$n" made ""
   # marked first: a create that fails late (a timeout) may still have made the app; rm finds out
   fly_mark "$n" app
@@ -413,11 +424,15 @@ fly_rm() { local n="$1" yes=0 app ids vols what i
     rm -rf "$(pwdir "$n")"; say "nothing of $n was made at Fly.io; its local record is removed"; return 0; fi
   fly_ready
   # a listing that fails is not an empty one: nothing at Fly is deleted then, ever. Only when Fly says the app does
-  # not exist (fly status: "Could not find App", an app whose create failed) is the local record forgotten
+  # not exist (fly status: "Could not find App", an app whose create failed) for the account that made it (the
+  # record's account; another account cannot see it) is the local record forgotten
   if ! ids="$(fly_machine_ids "$app")"; then
-    local st; st="$("$FLY_CMD" status --app="$app" < /dev/null 2>&1)" && die 1 "fly could not list $app's Machines; nothing deleted (ade-computer rm $n again)"
+    local st acct; st="$("$FLY_CMD" status --app="$app" < /dev/null 2>&1)" && die 1 "fly could not list $app's Machines; nothing deleted (ade-computer rm $n again)"
     printf '%s\n' "$st" | grep -qi 'could not find app' || die 1 "fly could not list $app's Machines, nor say that $app is gone; nothing deleted (ade-computer rm $n again)"
-    rm -rf "$(pwdir "$n")"; say "Fly.io has no app $app: nothing of $n was made there; its local record is removed"; return 0; fi
+    acct="$(fly_get "$n" account)"
+    [ -n "$acct" ] || die 1 "Fly.io has no app $app for the account signed in ($(fly_who_shown)), and $n's record does not say which account made it (it was made before up recorded one); nothing deleted and the record is kept: sign in to the account that made $n (fly auth login), then run ade-computer rm $n again; if no account of yours has $app, remove $(pwdir "$n") yourself"
+    [ "$acct" = "$FLY_WHO" ] || die 1 "$n was made by the Fly account $acct, and the account signed in ($(fly_who_shown)) has no app $app; nothing deleted and the record is kept: sign in to $acct (fly auth login), then run ade-computer rm $n again"
+    rm -rf "$(pwdir "$n")"; say "the Fly account $acct has no app $app (its create failed, or it was deleted by hand); the local record of $n is removed"; return 0; fi
   vols="$(fly_volume_ids "$app")"
   # each Machine in the app must name this computer in its metadata (ade_computer=<name>), or nothing is deleted
   if [ -n "$ids" ]; then

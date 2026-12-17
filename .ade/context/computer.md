@@ -122,7 +122,7 @@ computer on Fly). A record `~/.config/ade/computers/<name>/fly` (0600) marks a F
 it first, and without one nothing of the Fly driver is loaded and `fly` is never run. A driver provides, for a
 computer named `<name>`:
 - **ready:** it can be used here, else one line and exit 3 (`drv_ready`; `fly_ready`: `fly` installed and
-  `fly auth whoami` succeeds);
+  `fly auth whoami` succeeds and prints the account it is signed in as; printing nothing counts as not signed in);
 - **create:** a new computer with its home, its password hand-off and its limits (`drv_create`; `fly_up`, which
   first says what it creates and what it costs and asks);
 - **start, stop, remove:** `drv_start`, `drv_stop`, `drv_remove`, `drv_remove_home`; `fly_up_again`, `fly_stop`,
@@ -171,7 +171,10 @@ desktop).
 - **Failures:** once a Machine exists, a failed `up` (an interrupt included: INT, TERM, HUP) stops it (and checks that
   it stopped) and says the volume still costs money; `up` of a running computer whose check fails stops it too;
   `stop` also checks that the Machine stopped.
-- **The record** `~/.config/ade/computers/<name>/fly`: `driver`, `app`, `org`, `region`, `cpus`, `memory`, `kind`,
+- **The record** `~/.config/ade/computers/<name>/fly`: `driver`, `app`, `org`, `region`, `account` (the Fly account
+  that made it: what `fly auth whoami` printed, one line that is an email address, `FLY_RE_ACCOUNT` in
+  `lib/ade-computer-fly.sh`; when it prints anything else, `up` stops, exit 3, before the name is taken or anything
+  is made), `cpus`, `memory`, `kind`,
   `home`, `made` (`app`, `volume`, `machine`: what exists at Fly), `machine`, `volume`. Written before anything is
   made, so a half-made computer is listed (`half-made`) and `rm` deletes exactly what was made. Checked in full before
   each command; a line that is not one of these, a key twice, or an app that is not `ade-computer-<this name>-<hex>`
@@ -186,7 +189,13 @@ desktop).
   **rm** names the Machine, the volume and the app, asks, and deletes exactly those; `--keep-home` is refused. A
   Machine or volume Fly says it does not have (flyctl's `machine not found`, `has already been destroyed`,
   `volume not found`) counts as deleted, and each one deleted leaves the record (its id and its `made` mark), so a
-  second `rm` finishes one that stopped part way. Any other failure stops `rm` there, with fly's words.
+  second `rm` finishes one that stopped part way. Any other failure stops `rm` there, with fly's words. When fly
+  cannot list the app's Machines, nothing is deleted; when Fly then says the app does not exist (`fly status`:
+  `Could not find App`), the local record is forgotten only if the record's `account` is the account signed in (its
+  create failed, or it was deleted by hand). Signed in to another account (which cannot see the app), or with a
+  record that names no account (made before `up` recorded one), `rm` exits 1, deletes nothing, keeps the record,
+  names the account that made it (when the record says) and the one signed in, and says to sign in to the account
+  that made it and run `rm` again. Only `rm` forgets a record.
 - **Not on Fly:** no `save`, no `--from`, no `--project`, `--task` or `--ephemeral`.
 - **Exit codes** as for Docker, with fly in Docker's place: 1 fly failed (or a record is not one); 3 fly missing or
   not signed in.

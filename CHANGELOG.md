@@ -14,7 +14,11 @@
   the tunnel's origins (ports 6180 to 6279). Fix round 4: a second `rm` finishes one that stopped part way (a Machine
   or volume Fly no longer has counts as deleted); a second `up` of a name whose `up` is still running is refused
   before its question; the Machine gets the host's time zone (`TZ`); `image/.dockerignore` keeps Python's caches out
-  of the build.
+  of the build. Fix round 5: the record keeps the Fly account that made the computer (`account`, what
+  `fly auth whoami` prints); when Fly says the app does not exist, `rm` forgets the record only if that account is the
+  one signed in, else it deletes nothing, keeps the record and says which account to sign in to; `up` stops before
+  making anything when `fly auth whoami` does not print an email address, and an empty answer counts as not signed
+  in.
 
 ## 0.1.10
 

@@ -120,3 +120,27 @@ names them.
 Left, and why:
 - A run killed with SIGKILL (or a power cut) between taking the name and writing its record leaves an empty folder
   `~/.config/ade/computers/<name>`; `up` of that name is then refused until it is removed. No trap runs on SIGKILL.
+
+## Fix round 5 (2026-12-17, owner-approved the same day; risk high)
+A fifth fix round, approved by the owner on 2026-12-17 (the account check and two tests, nothing more), on 2316acc.
+Each new test was shown failing on 2316acc (the race test: under `mkdir -p` in place of `mkdir`) and passing after;
+the design points are in the note's "Fix round 5".
+| Finding | Fix | Test |
+|---|---|---|
+| (money) when fly could not list an app's Machines and `fly status` said "Could not find App", `rm` forgot the record and said nothing was made: signed in to another Fly account, which cannot see the app, it forgot an app still billing in the first | `fly_ready` keeps what `fly auth whoami` prints (the account's email address; nothing printed now counts as not signed in, exit 3); `up` records it as the new record key `account` (pattern `FLY_RE_ACCOUNT`, an email address), and stops (exit 3) before taking the name or making anything when whoami prints anything else; in that branch `rm` forgets the record only when its `account` is the one signed in, saying "the Fly account X has no app Y (its create failed, or it was deleted by hand); the local record of N is removed". Another account, or a record with no `account`: exit 1, nothing deleted, the record kept, both accounts named, and "sign in to X, then run rm again". No other command changes | `fly_rm_other_account` (test_fly.sh): up as A, rm as B (with `--yes` and with no terminal), rm of a record with no account, then rm as A deletes everything; rm of an app whose create failed; seven whoami outputs the pattern refuses and an empty one, each stopping `up` with nothing made |
+| (test gap) no test started two `up`s of one name at the same moment: `fly_up_twice` stays green when `mkdir` becomes `mkdir -p` | none (round 4's `mkdir` is right) | `fly_up_race` (test_fly.sh): two `up --yes` with no terminal, held at `fly auth whoami` until both arrive (the fake writes a file per run; no fixed sleep); one makes the app (exit 0), the other is refused (exit 2, "another up of it is running", no plan shown), one `apps create` and one `machine run`. Red under `mkdir -p` |
+
+The fake `fly` keeps an account per app (the one signed in when it was made, `$FAKE_FLY_DIR/account`) and answers
+"Could not find App" to any other account; `auth whoami` prints the account alone (its token canary moved to
+standard error). The contract (`.ade/context/computer.md`, the Fly section: ready, the record, rm) and the CHANGELOG's
+PC4 entry say what changed.
+
+Left, and why:
+- (round 4) A run killed with SIGKILL (or a power cut) between taking the name and writing its record leaves an empty
+  folder `~/.config/ade/computers/<name>`, and the refusal that follows ("already a computer on this machine, or
+  another up of it is running") does not name that folder. No trap runs on SIGKILL.
+- (round 4) Fly's words for a volume it does not have (`volume not found`) are read in flyctl's source, not seen
+  from an account; the owner check settles them.
+- (found writing `fly_up_race`) In a home with no `~/.config` yet, two first-ever `up`s at once race in the launcher's
+  `safe_dir` (`bin/ade-computer`, shared with the Docker driver): the second exits 1 ("cannot make ~/.config"), with
+  nothing made, instead of 2. Not this story's code; the test makes the folders first.

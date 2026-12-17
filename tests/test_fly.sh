@@ -433,6 +433,73 @@ fly_up_twice() { T=fly_up_twice; local f0="$FAILS" h="$TMP/held" d lp s
   ac up web --on fly --yes; [ "$RC" = 0 ] && [ "$(made | grep -c '^apps create')" = 1 ] || fail "up of a computer that is up makes another: exit $RC, $(made)"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# round 5: two runs of up for one name started at the same moment: both pass the first check (no folder yet) and meet
+# in fly auth whoami, where the fake holds each until both have come (a file each; 60 s at most). Then one takes the
+# name and makes one app; the other stops there (exit 2) and makes nothing. mkdir -p in place of mkdir lets both on.
+# (The launcher's folders exist already, as for anyone who has a computer: in a home with none, the second run can
+# fail earlier, making ~/.config, with exit 1 and nothing made; see the story's "Left".)
+fly_up_race() { T=fly_up_race; local f0="$FAILS" i rcs w p=""
+  fresh race; ( umask 077; mkdir -p "$HOME/.config/ade/computers" )
+  printf '%s\n' 'exec > /dev/null 2>&1; d="$FAKE_FLY_DIR/arrived"; mkdir -p "$d"; : > "$d/$$"; i=0' \
+    'while [ "$(ls "$d" | wc -l)" -lt 2 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done' > "$FAKE_FLY_DIR/then.auth-whoami"
+  for i in 1 2; do
+    ( ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 \
+        python3 -I -c "$NOTTY" "$L" up web --on fly --yes > "$TMP/race$i" 2>&1 < /dev/null; echo $? > "$TMP/race$i.rc" ) & p="$p $!"; done
+  wait $p
+  [ "$(ls "$FAKE_FLY_DIR/arrived" 2> /dev/null | wc -l | tr -d ' ')" = 2 ] || fail "the two ups did not both reach fly auth whoami"
+  rcs="$(cat "$TMP/race1.rc" "$TMP/race2.rc" | sort | tr '\n' ' ')"
+  [ "$rcs" = "0 2 " ] || fail "two ups at once do not end one made (0), one refused (2): exits $rcs; $(cat "$TMP/race1" "$TMP/race2" | grep -v '^  ' | head -6)"
+  w=1; [ "$(cat "$TMP/race1.rc")" = 2 ] || w=2
+  grep -q 'another up of it is running' "$TMP/race$w" || fail "the up refused does not say another up of it is running: $(cat "$TMP/race$w")"
+  grep -q 'creates, at Fly.io' "$TMP/race$w" && fail "the up refused shows its plan: $(cat "$TMP/race$w")"
+  [ "$(made | grep -c '^apps create')" = 1 ] && [ "$(made | grep -c '^machine run')" = 1 ] && [ "$(ls "$FAKE_FLY_DIR/apps" | wc -l | tr -d ' ')" = 1 ] ||
+    fail "two ups at once make more than one app: $(made | cut -c1-80)"
+  [ "$(ls "$FAKE_FLY_DIR/apps")" = "$(app_of web)" ] || fail "the record does not name the one app made: $(ls "$FAKE_FLY_DIR/apps"), $(app_of web)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# round 5: signed in to another Fly account (another fly auth login, or a token of another organisation), which cannot
+# see the app, rm forgets nothing and deletes nothing; signed in to the account that made it, rm deletes it all. up
+# records the account (what fly auth whoami prints), and stops before anything is made when it cannot record it.
+fly_rm_other_account() { T=fly_rm_other_account; local f0="$FAILS" a=alice@example.invalid b=bob@example.invalid app rec d v
+  fresh acct; echo "$a" > "$FAKE_FLY_DIR/account"; up_fly web; app="$(app_of web)"; d="$HOME/.config/ade/computers/web"; rec="$d/fly"
+  [ "$RC" = 0 ] || { fail "up as $a failed: $ERR"; return; }
+  grep -qx "account=$a" "$rec" || fail "up does not record the account that made web: $(cat "$rec")"
+  echo "$b" > "$FAKE_FLY_DIR/account"
+  for v in --yes ""; do
+    : > "$FAKE_FLY_DIR/calls"; ac rm web $v
+    [ "$RC" = 1 ] && [ -f "$rec" ] && [ -s "$d/password" ] && [ "$(ncalls destroy)" = 0 ] ||
+      fail "rm ${v:-with no terminal} signed in to $b forgets web, made by $a: exit $RC, $ERR [$(calls | grep destroy)]"
+    [ -d "$FAKE_FLY_DIR/apps/$app" ] && [ -e "$FAKE_FLY_DIR/apps/$app/machine" ] && [ -e "$FAKE_FLY_DIR/apps/$app/volume" ] ||
+      fail "rm ${v:-with no terminal} signed in to $b deletes what $a made"
+    printf '%s\n' "$ERR" | grep -F "$a" | grep -F "$b" | grep -qF "sign in to $a" ||
+      fail "rm ${v:-with no terminal} does not name both accounts and say to sign in to $a: $ERR"
+  done
+  # a record with no account (made before up recorded one): the same, the record is kept
+  cp "$rec" "$TMP/rec"; grep -v '^account=' "$TMP/rec" > "$rec"; ac rm web --yes
+  [ "$RC" = 1 ] && [ -f "$rec" ] && [ -d "$FAKE_FLY_DIR/apps/$app" ] && printf '%s\n' "$ERR" | grep -F "$b" | grep -qF 'sign in to the account that made web' ||
+    fail "rm forgets a record with no account when $b cannot see the app: exit $RC, $ERR"
+  cp "$TMP/rec" "$rec"
+  # signed in to the account that made it: everything is deleted, and the record with it
+  echo "$a" > "$FAKE_FLY_DIR/account"; : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+  [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] && [ ! -e "$d" ] || fail "rm signed in to $a does not remove web: exit $RC, $ERR"
+  [ "$(calls | grep destroy | sed "s/ $//")" = "machine destroy --app=$app --force -- 0123456789abcd
+volumes destroy --app=$app --yes -- vol_fake0123abcd
+apps destroy --yes -- $app" ] || fail "rm signed in to $a does not delete exactly the Machine, the volume and the app: $(calls | grep destroy)"
+  # an app whose create failed, in the account signed in: the record is forgotten, without claiming nothing was made
+  echo 1 > "$FAKE_FLY_DIR/rc.apps-create"; up_fly early; rm -f "$FAKE_FLY_DIR/rc.apps-create"; app="$(app_of early)"; ac rm early --yes
+  [ "$RC" = 0 ] && [ ! -e "$HOME/.config/ade/computers/early" ] && printf '%s\n' "$OUT" | grep -qF "the Fly account $a has no app $app" &&
+    ! printf '%s\n' "$OUT" | grep -q 'nothing of early was made' || fail "rm of an app whose create failed: exit $RC, $OUT $ERR"
+  # what fly auth whoami prints is recorded only if it is one line that is an email address: else up stops first
+  for v in "$a FAKE-TOKEN-NEVER-SHOWN" "$(printf '%s\nx' "$a")" "-x@example.invalid" "a=b@example.invalid" "$(printf 'a\033@b')" "not-an-email" "a@b@c"; do
+    printf '%s\n' "$v" > "$FAKE_FLY_DIR/out.auth-whoami"; : > "$FAKE_FLY_DIR/calls"; up_fly odd
+    [ "$RC" = 3 ] && [ -z "$(made)" ] && [ ! -e "$HOME/.config/ade/computers/odd" ] && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] &&
+      printf '%s\n' "$ERR" | grep -q 'fly auth whoami' || fail "up goes on when fly auth whoami prints '$v': exit $RC, $ERR [$(made)]"
+    printf '%s\n%s\n' "$OUT" "$ERR" | grep -q 'FAKE-TOKEN' && fail "up shows what fly auth whoami printed: $ERR"; done
+  # signed in, but fly auth whoami prints nothing: not signed in
+  : > "$FAKE_FLY_DIR/out.auth-whoami"; : > "$FAKE_FLY_DIR/calls"; up_fly odd; rm -f "$FAKE_FLY_DIR/out.auth-whoami"
+  [ "$RC" = 3 ] && [ -z "$(made)" ] && printf '%s\n' "$ERR" | grep -q 'not signed in' || fail "an empty fly auth whoami is taken as signed in: exit $RC, $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 # round 4, finding 4: the Machine gets the host's time zone, as a computer on this machine does (CT1)
 fly_time_zone() { T=fly_time_zone; local f0="$FAILS"
   fresh tz; TZ=Europe/Amsterdam up_fly web
@@ -495,5 +562,6 @@ fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_off_by_default; fly_preflight; fly_asks_before_spending; fly_no_public_address; fly_password_not_in_argv
-fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_time_zone; fly_hostile; fly_docs
+fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_up_race; fly_rm_other_account
+fly_time_zone; fly_hostile; fly_docs
 [ "$FAILS" = 0 ] && echo ok

@@ -12,6 +12,10 @@
 # machine destroy and volumes destroy of an id the app does not have fail with flyctl's own words for a 404 from the
 # Machines API (flyctl internal/command/machine/select.go and destroy.go, internal/command/volumes/destroy.go;
 # fly-go flaps/flaps_machines.go and flaps_volumes.go; the API's "machine not found" and "volume not found").
+# Accounts: FAKE_FLY_DIR/account names the one signed in (default owner@example.invalid); auth whoami prints it on a
+# line of its own, as flyctl prints the account's email (internal/command/auth/whoami.go), and a canary
+# (FAKE-TOKEN-NEVER-SHOWN) on standard error. An app belongs to the account that created it (apps/<app>/account), and
+# its Machine and volume with it: to any other account fly says it cannot find the app, and apps list leaves it out.
 set -u
 F="${FAKE_FLY_DIR:?}"; mkdir -p "$F/apps" "$F/stdin"
 { printf '%s ' "$@"; echo; } >> "$F/calls"
@@ -28,11 +32,15 @@ arg() { local a; for a in "$@"; do case "$a" in "--$W="*) printf '%s' "${a#--$W=
 app() { W=app arg "$@"; }
 last() { printf '%s' "${@: -1}"; }
 A="$(app "$@")"; D="$F/apps/$A"
+CUR="$(cat "$F/account" 2> /dev/null || echo owner@example.invalid)"
+# seen <app>: the account signed in can see it (it made it)
+seen() { [ ! -e "$F/apps/$1/account" ] || [ "$(cat "$F/apps/$1/account")" = "$CUR" ]; }
+[ -z "$A" ] || [ ! -d "$D" ] || seen "$A" || { echo "Error: failed to get app: Could not find App \"$A\"" >&2; exit 1; }
 case "$key" in
-  auth-whoami) [ ! -e "$F/signed_out" ] || { echo "Error: not signed in (fake)" >&2; exit 1; }; echo "owner@example.invalid FAKE-TOKEN-NEVER-SHOWN" ;;
-  apps-create) n="$(W=name arg "$@")"; [ -n "$n" ] && [ ! -d "$F/apps/$n" ] || exit 1; mkdir -p "$F/apps/$n"; echo "New app created: $n" ;;
-  apps-list) for d in "$F"/apps/*; do [ -d "$d" ] && echo "${d##*/}"; done ;;
-  apps-destroy) n="$(last "$@")"; [ -d "$F/apps/$n" ] || exit 1; rm -rf "$F/apps/$n"; echo "Destroyed app $n" ;;
+  auth-whoami) [ ! -e "$F/signed_out" ] || { echo "Error: not signed in (fake)" >&2; exit 1; }; printf '%s\n' "$CUR"; echo "FAKE-TOKEN-NEVER-SHOWN" >&2 ;;
+  apps-create) n="$(W=name arg "$@")"; [ -n "$n" ] && [ ! -d "$F/apps/$n" ] || exit 1; mkdir -p "$F/apps/$n"; printf '%s\n' "$CUR" > "$F/apps/$n/account"; echo "New app created: $n" ;;
+  apps-list) for d in "$F"/apps/*; do [ -d "$d" ] && seen "${d##*/}" && echo "${d##*/}"; done ;;
+  apps-destroy) n="$(last "$@")"; [ -d "$F/apps/$n" ] && seen "$n" || exit 1; rm -rf "$F/apps/$n"; echo "Destroyed app $n" ;;
   secrets-import) [ -d "$D" ] || exit 1; cp "$F/stdin/$N" "$D/secrets" ;;
   volumes-create) [ -d "$D" ] || exit 1; echo vol_fake0123abcd > "$D/volume"
     printf '{\n  "id": "vol_fake0123abcd",\n  "name": "%s",\n  "size_gb": 10\n}\n' "$(last "$@")" ;;
