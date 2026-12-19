@@ -1,7 +1,7 @@
 # RT1: Rattle on an ADE Computer
 
-Status: **Draft** (owner, 2026-12-19: "yes let's do it i.e rattle", "I'd like it to be a tool along side or accessible
-via ADE"). Not approved for building: the owner reads this first.
+Status: **Approved** (owner, 2026-12-19: "yes let's do it i.e rattle", "I'd like it to be a tool along side or
+accessible via ADE"; on this story: "yes to all. prioritize the ade-extension"). Built after the ADE Browser extension work.
 Risk: **medium** (pinned downloads and a research-preview compiler on the person's computer; nothing touches secrets,
 sign-in or a live system).
 Verification: `bash tests/run.sh`. The real Rattle run is a separate workflow (AC8), not part of the verification command.
