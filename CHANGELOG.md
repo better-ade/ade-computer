@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.12
 
 - Fly computers run the released image (PC26): with no `--image`, `up <name> --on fly` runs
   `ghcr.io/better-ade/computer:<VERSION>`, which Fly downloads; nothing is built and no builder app is made. The
