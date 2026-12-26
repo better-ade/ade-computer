@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.13
 
 - The image gets ade-cli 0.2.26 (from 0.2.24; optional usage sharing, off unless you say yes, sent to the new metrics address) and the ADE terminal
   0.47.0 (from 0.41.0) (PC27).

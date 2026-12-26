@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.12`. The image (PC1), the launcher (PC2), task computers with saved images (PC3) and computers
+Status: version `0.1.13`. The image (PC1), the launcher (PC2), task computers with saved images (PC3) and computers
 on Fly.io (PC4) are built.
 See `docs/stories/`. Clone this repo (`git clone https://github.com/better-ade/ade-computer`) and run the commands below in it.
 
@@ -27,7 +27,7 @@ see "What a computer can reach" below.
 You need Docker. The image is public, for linux/amd64 and linux/arm64, so no sign-in:
 
 ```
-docker pull ghcr.io/better-ade/computer:0.1.12
+docker pull ghcr.io/better-ade/computer:0.1.13
 ```
 
 Start a computer with the launcher, from a clone of this repo. It makes the computer's password, starts it, and prints
@@ -44,7 +44,7 @@ mkdir -p ~/.config/ade/computers/try && chmod 700 ~/.config/ade/computers/try
 ( umask 077; head -c 12 /dev/urandom | base64 | tr -d '/+=' > ~/.config/ade/computers/try/password )
 docker run -d --name ade-computer-try -v ade-computer-try-home:/home/ade -p 127.0.0.1:6080:6080 \
   -v ~/.config/ade/computers/try/password:/run/ade-computer/password:ro \
-  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.12
+  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.13
 ```
 
 Then open http://127.0.0.1:6080 and type the password from `~/.config/ade/computers/try/password`. On first start it
@@ -187,7 +187,7 @@ linux/amd64 and linux/arm64. Each is built and tested on a machine of its own ki
 published. It is public, so you need no sign-in:
 
 ```
-docker pull ghcr.io/better-ade/computer:0.1.12
+docker pull ghcr.io/better-ade/computer:0.1.13
 ```
 
 The same release is kept as a private copy at `ghcr.io/better-ade/ade-computer`.
