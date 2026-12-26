@@ -41,6 +41,13 @@
 #        builds image/, for an image not released yet). It says what it creates and what Fly charges, and asks first;
 #        without a terminal it refuses unless --yes. list, open (a tunnel on 127.0.0.1 until Ctrl-C), shell, stop and
 #        rm work for it; save does not.
+#   upgrade <name> [--image REF] [--yes]
+#        replace the Machine with one from this launcher's released image (or REF); the app, the desktop password and
+#        the home volume stay. It names the old and new image and asks first. It is down meanwhile. An upgrade that did
+#        not finish is finished by running it again; up, open and shell say so.
+#   backup <name> [--daily | --no-daily] [--yes]
+#        a snapshot of the home volume, sign-ins included, at Fly.io (--daily: one every day; --no-daily: off again).
+#        It says what it holds and what it costs, and asks first.
 #   rm <name> --forget [--yes]
 #        when Fly says the account signed in has no app of that computer (rm stops then, deleting nothing): remove
 #        only its local record, after a yes; nothing at Fly.io is deleted (Fly's dashboard shows what is left)
@@ -434,6 +441,16 @@ cmd_save() { local name="${1:-}" tag="${2:-${1:-}}" bad
   drv_save "$name" "$tag" || die 1 "docker could not save $name"
   say "saved: ade-computer up <name> --from $tag starts a computer from it"; }
 
+# upgrade and backup are for a computer on Fly.io; on this machine the home volume is kept by rm --keep-home
+cmd_upgrade() { [ $# -ge 1 ] || usage; need_name "$1"
+  if on_fly "$1"; then fly_load; fly_upgrade "$@"; return; fi
+  not_on_fly upgrade "$1"; }
+cmd_backup() { [ $# -ge 1 ] || usage; need_name "$1"
+  if on_fly "$1"; then fly_load; fly_backup "$@"; return; fi
+  not_on_fly backup "$1"; }
+not_on_fly() { [ -d "$(pwdir "$2")" ] || die 4 "there is no computer $2 (ade-computer list)"
+  die 2 "$1 is for a computer on Fly.io; $2 is on this machine: ade-computer rm $2 --keep-home, then ade-computer up $2, runs this launcher's image with the same home"; }
+
 cmd_images() { local t z a
   [ $# = 0 ] || usage; drv_ready
   printf '%-30s %-10s %s\n' TAG SIZE AGE
@@ -457,6 +474,8 @@ case "${1:-}" in
   shell) shift; cmd_shell "$@" ;;
   stop) shift; cmd_stop "$@" ;;
   rm) shift; cmd_rm "$@" ;;
+  upgrade) shift; cmd_upgrade "$@" ;;
+  backup) shift; cmd_backup "$@" ;;
   save) shift; cmd_save "$@" ;;
   images) shift; cmd_images "$@" ;;
   rmi) shift; cmd_rmi "$@" ;;

@@ -45,6 +45,7 @@ fly_rec() { printf '%s/fly' "$(pwdir "$1")"; }
 fly_key_re() { case "$1" in
     app) echo "$FLY_RE_APP" ;; org) echo "$FLY_RE_ORG" ;; region) echo "$FLY_RE_REGION" ;; machine) echo "$FLY_RE_MACHINE" ;;
     volume) echo "$FLY_RE_VOLUME" ;; made) echo '^[a-z,]{0,40}$' ;; cpus) echo '^[0-9]{1,2}$' ;; memory) echo '^[0-9]{3,6}$' ;;
+    image|upgrading) echo "$FLY_RE_IMAGE" ;;
     kind) echo '^(shared|performance)$' ;; home) echo '^[0-9]{1,3}$' ;; driver) echo '^fly$' ;; account) echo "$FLY_RE_ACCOUNT" ;;
     *) return 1 ;; esac; }
 # fly_check <name>: every line of the record is a known key with a value of its pattern, or the launcher stops here
@@ -67,6 +68,12 @@ fly_get() { local v re; v="$(sed -n "s/^$2=//p" "$(fly_rec "$1")" 2> /dev/null |
 fly_set() { local f="$(fly_rec "$1")"
   ( umask 077; { grep -v "^$2=" "$f" 2> /dev/null; printf '%s=%s\n' "$2" "$3"; } > "$f.new" ) && mv -f "$f.new" "$f" && chmod 600 "$f" ||
     die 1 "cannot write $f"; }
+# fly_drop <name> <key>: the record no longer has it
+fly_drop() { local f; f="$(fly_rec "$1")"
+  ( umask 077; { grep -v "^$2=" "$f"; true; } > "$f.new" ) && mv -f "$f.new" "$f" && chmod 600 "$f" || die 1 "cannot write $f"; }
+# fly_unfinished <name>: what every command says of a computer whose upgrade did not finish. rm is never named: its
+# home volume is what the upgrade kept
+fly_unfinished() { echo "an upgrade of $1 did not finish; its home volume is kept: ade-computer upgrade $1 finishes it"; }
 fly_made() { case ",$(fly_get "$1" made)," in *",$2,"*) return 0 ;; esac; return 1; }
 fly_mark() { local m; m="$(fly_get "$1" made)"; fly_made "$1" "$2" || fly_set "$1" made "${m:+$m,}$2"; }
 # fly_unmark <name> <machine|volume>: it is gone at Fly: its id leaves the record and made no longer names it
@@ -229,6 +236,7 @@ fly_stopping() { FLY_STOP_NAME="$1"
   trap 'echo "$PROG: still stopping $FLY_STOP_NAME; its Machine may be running and billed until this ends (fly machine list --app=$(fly_get "$FLY_STOP_NAME" app))" >&2' INT TERM HUP; }
 # fly_fail_stop <name> <why> [<id>]: up failed after the Machine was made: stop it, say what still costs, exit 1
 fly_fail_stop() { local gb id="${3:-$(fly_get "$1" machine)}"; fly_stopping "$1"; gb="$(fly_get "$1" home)"
+  [ -z "$(fly_get "$1" upgrading)" ] || fly_upgrade_failed "$1" "$2" "$id"
   if fly_bg fly_machine_stop "$1" "$id"; then
     die 1 "$2. Its Machine is stopped; the volume still costs money (\$$(fly_vol_monthly "${gb:-0}")/month) while it exists: ade-computer rm $1 removes it"
   else
@@ -254,6 +262,7 @@ fly_free() { [ -n "${FLY_TAKEN:-}" ] && [ ! -e "$FLY_TAKEN/fly" ] || return 0
   [ "${FLY_TAKEN_PW:-0}" = 0 ] || rm -f -- "$FLY_TAKEN/password"
   rm -f -- "$FLY_TAKEN/fly.new"; rmdir -- "$FLY_TAKEN" 2> /dev/null; FLY_TAKEN=""; return 0; }
 fly_interrupted() { local id app t; fly_stopping "$1"; app="$(fly_get "$1" app)"; id="$(fly_get "$1" machine)"
+  [ -z "$(fly_get "$1" upgrading)" ] || fly_upgrade_interrupted "$1"
   if [ -z "$id" ]; then
     t="$(mktemp "${TMPDIR:-/tmp}/ade-computer-fly-XXXXXX")" ||
       die 1 "up was interrupted; cannot list $app's Machines, one of which may be running and billed (fly machine list --app=$app)"
@@ -342,13 +351,10 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   fly_set "$n" volume "$vol"; fly_mark "$n" volume
   if [ "$build" = 1 ]; then say "making the Machine; Fly's builder builds the image first (the first time takes a while)"
   else say "making the Machine; Fly downloads $img first (the first time takes a while)"; fi
+  # (the image of a --build is not known here: none is recorded)
+  [ "$build" = 1 ] || fly_set "$n" image "$img"
   fly_guard "$n"
-  a=(machine run --app="$app" --region="$region" --name="$app" --vm-cpu-kind="$kind" --vm-cpus="$cpus" --vm-memory="$mb"
-    --volume="$FLY_VOLUME:/home/ade" --file-secret="$FLY_PW=$FLY_SECRET" --env="ADE_COMPUTER_PASSWORD_FILE=$FLY_PW"
-    --restart=on-failure --metadata="ade_computer=$n")
-  tz="$(time_zone)"; [ -z "$tz" ] || a+=(--env="TZ=$tz")
-  if [ "$build" = 1 ]; then ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null )
-  else "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null; fi
+  fly_machine_run "$n" "$img" "$FLY_VOLUME" "$build"
   rc=$?
   # a listing that fails right after the Machine is made is asked again before up gives up on it
   id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | head -1)"; i=$((i + 1)); done
@@ -362,8 +368,136 @@ fly_up() { local n="$1" cpus="$2" mem="$3" img="$4" kind="$5" gb="$6" yes="$7" o
   say "$n is up on Fly.io ($app, $region); ade-computer open $n opens its desktop through a tunnel on 127.0.0.1"
   echo "  password: $(pwdir "$n")/password (type it in the desktop's password box)"; }
 
+# fly_machine_run <name> <image> <volume name or id> <build 0|1>: its Machine, made from the record's app, region and
+# sizes, with the home volume, the password secret and the start above (up and upgrade): fly's exit status
+fly_machine_run() { local n="$1" img="$2" app a tz; app="$(fly_get "$n" app)"
+  a=(machine run --app="$app" --region="$(fly_get "$n" region)" --name="$app" --vm-cpu-kind="$(fly_get "$n" kind)" --vm-cpus="$(fly_get "$n" cpus)" --vm-memory="$(fly_get "$n" memory)"
+    --volume="$3:/home/ade" --file-secret="$FLY_PW=$FLY_SECRET" --env="ADE_COMPUTER_PASSWORD_FILE=$FLY_PW"
+    --restart=on-failure --metadata="ade_computer=$n")
+  tz="$(time_zone)"; [ -z "$tz" ] || a+=(--env="TZ=$tz")
+  if [ "$4" = 1 ]; then ( cd "$FLY_IMAGE_DIR" && "$FLY_CMD" "${a[@]}" -- . /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null )
+  else "$FLY_CMD" "${a[@]}" -- "$img" /bin/bash -c "$FLY_START" ade-computer-fly-start "$FLY_BRIDGE" "$FLY_HEALTH" "$FLY_TUNNEL_FIRST" "$FLY_TUNNEL_LAST" < /dev/null > /dev/null; fi; }
+
+# --- upgrade: the Machine is replaced, the app, the password secret and the home volume stay ------------------------
+# fly_account_again <name>: the account read again after the question, before anything is changed
+fly_account_again() { local now; now="$("$FLY_CMD" auth whoami < /dev/null 2> /dev/null)" && [ -n "$now" ] ||
+    die 3 "fly auth whoami fails now; nothing changed: run fly auth login yourself, then try again"
+  [ "$now" = "$FLY_WHO" ] || die 3 "the Fly account signed in changed at the question (it was $(fly_who_shown), it is now $(fly_shown "$now")); nothing changed: sign in to the account that has $1 (fly auth login), then try again"; }
+# fly_mine <name> <what>: its app and home volume are there for the account signed in, and every Machine in the app
+# names this computer; else exit 1 and <what> is not done. FLY_IDS is left holding the Machines' ids
+# Another account that cannot see the app is exit 3, both named (one that can, a member of the organisation, goes on)
+fly_mine() { local app vol made; app="$(fly_get "$1" app)"; vol="$(fly_get "$1" volume)"
+  FLY_IDS="$(fly_machine_ids "$app")" || { made="$(fly_get "$1" account)"
+    [ -z "$made" ] || [ "$made" = "$FLY_WHO" ] ||
+      die 3 "fly cannot list $app for the account signed in ($(fly_who_shown)); $1 was made by $(fly_shown "$made"); $2: sign in to that account (fly auth login), then try again"
+    die 1 "fly could not list $app's Machines for the account signed in ($(fly_who_shown)); $2"; }
+  [ -z "$FLY_IDS" ] || { fly_owned "$1" "$app" "$FLY_IDS"; case $? in 0) ;;
+    2) die 1 "fly could not list $app's Machines; $2" ;;
+    *) die 1 "the Machines of $app do not all name $1 in their metadata (ade_computer=$1); $2 (check it in Fly's dashboard)" ;; esac; }
+  [ -n "$vol" ] && fly_volume_ids "$app" | grep -qx "$vol" || die 1 "fly does not list $1's home volume (${vol:-none recorded}) in $app; $2"; }
+# fly_way_back <name>: how to return to the image the computer had before an upgrade
+fly_way_back() { local old; old="$(fly_get "$1" image)"
+  if [ -n "$old" ]; then echo "to go back to the image it had: ade-computer upgrade $1 --image $old"
+  else echo "the old image is not recorded (the computer was made before up recorded it): ade-computer upgrade $1 --image <ref> runs another"; fi; }
+# fly_upgrade_failed <name> <why> [<id>]: the new Machine <id>, when there is one, is stopped; exit 1. upgrading stays
+fly_upgrade_failed() { local app; app="$(fly_get "$1" app)"; fly_stopping "$1"
+  [ -z "${3:-}" ] || fly_bg fly_machine_stop "$1" "$3" ||
+    die 1 "$2. fly could not stop the Machine $3, which may still be running and billed (fly machine stop --app=$app $3). $(fly_unfinished "$1")"
+  die 1 "$2. $(fly_unfinished "$1"); $(fly_way_back "$1")"; }
+# fly_upgrade_interrupted <name>: Ctrl-C, TERM or HUP during an upgrade: whatever Machine Fly lists now is stopped
+# (the record's may be the destroyed one, or the new one may not be recorded yet)
+fly_upgrade_interrupted() { local app t id; fly_stopping "$1"; app="$(fly_get "$1" app)"
+  t="$(mktemp "${TMPDIR:-/tmp}/ade-computer-fly-XXXXXX")" && fly_bg fly_machine_ids "$app" > "$t" || { [ -z "$t" ] || rm -f -- "$t"
+    die 1 "upgrade was interrupted; fly could not list $app's Machines, one of which may be running and billed (fly machine list --app=$app). $(fly_unfinished "$1")"; }
+  id="$(head -1 "$t")"; rm -f -- "$t"
+  [ -z "$id" ] || fly_owned "$1" "$app" "$id" || id=""
+  fly_upgrade_failed "$1" "upgrade was interrupted" "$id"; }
+# fly_upgrade <name> [--image REF] [--yes]
+fly_upgrade() { local n="$1" yes=0 img="" app vol old now id i rc region gb; shift
+  while [ $# -gt 0 ]; do case "$1" in
+    --yes) yes=1; shift ;;
+    --image) [ $# -ge 2 ] || die 2 "upgrade: --image needs an image"; img="$2"; fly_valid "$FLY_RE_IMAGE" "$img" ||
+        die 2 "--image on Fly: ghcr.io/better-ade/computer:<x.y.z> or ghcr.io/better-ade/computer@sha256:<64 hex>, or an image in Fly's registry, registry.fly.io/<an app of your organisation>:<tag>; not '$(clean "$img")'"; shift 2 ;;
+    *) die 2 "upgrade: unknown option '$(clean "$1")'" ;; esac; done
+  fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; region="$(fly_get "$n" region)"; vol="$(fly_get "$n" volume)"; gb="$(fly_get "$n" home)"
+  old="$(fly_get "$n" image)"; now="$(fly_get "$n" upgrading)"
+  # an unfinished upgrade goes on to the image it named, unless another is given
+  [ -n "$img" ] || img="$now"
+  [ -n "$img" ] || img="$(fly_released_image)" || exit 2
+  # a half-made computer has nothing to upgrade; an unfinished upgrade is not half made (its volume is checked below)
+  [ -n "$now" ] || { fly_made "$n" machine && fly_made "$n" volume; } || die 1 "$n is half made on Fly.io; there is nothing to upgrade (ade-computer list)"
+  fly_mine "$n" "nothing changed"
+  say "upgrade $n replaces its Machine on Fly.io ($app, $region); its app, password and home volume $vol (${gb:-?} GB) stay:"
+  echo "  old image    ${old:-not recorded (the computer was made before up recorded it)}"
+  echo "  new image    $img"
+  echo "  meanwhile    $n is down: its Machine is stopped and destroyed, then a new one is made from the new image"
+  echo "  lost         what was installed or changed outside /home/ade, and settings changed by hand in Fly's dashboard"
+  echo "  the home     is not converted between versions; ade-computer backup $n takes a snapshot of it first"
+  echo "  it costs     about \$$(fly_monthly "$(fly_get "$n" kind)" "$(fly_get "$n" cpus)" "$(fly_get "$n" memory)" "$region") per 30 days while the Machine runs, and \$$(fly_vol_monthly "${gb:-0}")/month for the volume"
+  fly_price_lines "$region"
+  if [ "$yes" = 0 ]; then
+    fly_has_tty || die 2 "upgrade asks first and there is no terminal to ask at; add --yes to replace $n's Machine"
+    fly_ask "Upgrade it? Type yes:" || { say "nothing changed"; return 0; }
+  else say "upgrading it (--yes)"; fi
+  fly_account_again "$n"
+  # asked again after the question: what was there before it may have changed while it waited
+  fly_mine "$n" "nothing changed"
+  # from here a failure leaves no Machine, or a new one: upgrading says so to every command until one is healthy
+  fly_set "$n" upgrading "$img"; fly_guard "$n"
+  for i in $FLY_IDS; do
+    fly_machine_stop "$n" "$i" || fly_upgrade_failed "$n" "fly could not stop the Machine $i, so it was not destroyed"
+    fly_destroy 'machine not found|has already been destroyed' machine destroy --app="$app" --force -- "$i" ||
+      fly_upgrade_failed "$n" "fly could not destroy the Machine $i"
+  done
+  fly_unmark "$n" machine
+  say "making the new Machine; Fly downloads $img first (the first time takes a while)"
+  fly_machine_run "$n" "$img" "$vol" 0; rc=$?
+  id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | head -1)"; i=$((i + 1)); done
+  [ -n "$id" ] || fly_upgrade_failed "$n" "fly could not make the new Machine (if Fly made one after all, it may be running and billed: fly machine list --app=$app)"
+  ( fly_set "$n" machine "$id" && fly_mark "$n" machine ) || fly_upgrade_failed "$n" "cannot record the Machine $id in $(fly_rec "$n")" "$id"
+  [ "$rc" = 0 ] || fly_upgrade_failed "$n" "fly machine run failed after making the Machine $id" "$id"
+  fly_no_public "$n"; fly_wait_healthy "$n"; fly_unguard
+  fly_set "$n" image "$img"; fly_drop "$n" upgrading
+  say "$n is up on Fly.io again with $img; ade-computer open $n opens its desktop"; }
+
+# --- backup: snapshots of the home volume, only when asked -----------------------------------------------------------
+# fly_backup <name> [--daily | --no-daily] [--yes]
+fly_backup() { local n="$1" yes=0 daily="" app vol gb free price; shift
+  while [ $# -gt 0 ]; do case "$1" in
+    --yes) yes=1 ;;
+    --daily) [ "$daily" != false ] || die 2 "backup: --daily and --no-daily are one or the other"; daily=true ;;
+    --no-daily) [ "$daily" != true ] || die 2 "backup: --daily and --no-daily are one or the other"; daily=false ;;
+    *) die 2 "backup: unknown option '$(clean "$1")'" ;; esac; shift; done
+  fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; vol="$(fly_get "$n" volume)"; gb="$(fly_get "$n" home)"
+  fly_mine "$n" "nothing changed"
+  if [ "$daily" != false ]; then
+    price="$(fly_price_field rate snapshot_gb_month)"; free="$(fly_price_field rate snapshot_free_gb)"
+    if [ -n "$daily" ]; then say "backup $n --daily has Fly.io take a snapshot of its home volume $vol (${gb:-?} GB) every day"
+    else say "backup $n takes one snapshot of its home volume $vol (${gb:-?} GB) at Fly.io"; fi
+    echo "  it holds     the whole home, sign-ins included (the Claude login, keys, project files)"
+    echo "  who reaches  it: whoever can reach the volume in its Fly organisation"
+    echo "  kept         5 days by default, at Fly.io"
+    echo "  it costs     \$$price/GB/month of what is stored, the first $free GB free"
+    echo "  Fly's prices, from its pricing page on $(awk '$1 == "date" { print $2; exit }' "$FLY_PRICES"); check it for today's price"
+    if [ "$yes" = 0 ]; then
+      fly_has_tty || die 2 "backup asks first and there is no terminal to ask at; add --yes"
+      fly_ask "$([ -n "$daily" ] && echo "Turn daily snapshots on?" || echo "Take it?") Type yes:" || { say "nothing changed"; return 0; }
+    else say "going on (--yes)"; fi
+    fly_account_again "$n"
+  fi
+  if [ -z "$daily" ]; then
+    "$FLY_CMD" volumes snapshots create --app="$app" -- "$vol" < /dev/null > /dev/null || die 1 "fly could not take a snapshot of $vol; no snapshot was made"
+    say "a snapshot of $n's home is scheduled; it is complete when fly volumes snapshots list --app=$app $vol says so"
+  else
+    "$FLY_CMD" volumes update --app="$app" --scheduled-snapshots="$daily" -- "$vol" < /dev/null > /dev/null ||
+      die 1 "fly could not change the snapshot schedule of $vol; it is as it was"
+    if [ "$daily" = true ]; then say "daily snapshots of $n's home are on; ade-computer backup $n --no-daily turns them off"
+    else say "daily snapshots of $n's home are off; snapshots already taken stay until their retention ends"; fi
+  fi; }
+
 # fly_up_again <name> <options given 0|1> <yes 0|1>: a computer already on Fly
 fly_up_again() { local n="$1" s app region; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; region="$(fly_get "$n" region)"
+  [ -z "$(fly_get "$n" upgrading)" ] || die 1 "$(fly_unfinished "$n")"
   fly_adopt "$n" || true; s="$(fly_state "$n")"
   case "$s" in
     half-made) die 1 "$n is half made on Fly.io; ade-computer rm $n removes what was made, then up it again" ;;
@@ -385,13 +519,13 @@ fly_up_again() { local n="$1" s app region; fly_check "$n"; fly_ready; app="$(fl
 # --- list: name <TAB> state <TAB> region, one line per Fly computer ------------------------------------------------
 # a record that is not one is skipped with its line on stderr; fly_list then returns 1
 fly_list() { local n bad=0; for n in "$@"; do
-    if ( fly_check "$n" ); then printf '%s\t%s\t%s\n' "$n" "$(fly_state "$n")" "$(fly_get "$n" region)"; else bad=1; fi; done
+    if ( fly_check "$n" ); then printf '%s\t%s\t%s\n' "$n" "$([ -n "$(fly_get "$n" upgrading)" ] && echo upgrading || fly_state "$n")" "$(fly_get "$n" region)"; else bad=1; fi; done
   return "$bad"; }
 
 # --- open: a tunnel on 127.0.0.1, until Ctrl-C ----------------------------------------------------------------------
 fly_tunnel_end() { exec 7>&- 2> /dev/null; [ -z "$FLY_TUNNEL" ] || { kill "$FLY_TUNNEL" 2> /dev/null; wait "$FLY_TUNNEL" 2> /dev/null; FLY_TUNNEL=""; }; }
 fly_open() { local n="$1" app s p i=0 a log fifo
-  fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; s="$(fly_state "$n")"
+  fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; [ -z "$(fly_get "$n" upgrading)" ] || die 1 "$(fly_unfinished "$n")"; s="$(fly_state "$n")"
   [ "$s" = started ] || die 1 "$n is not running on Fly.io ($s); ade-computer up $n starts it"
   p=$FLY_TUNNEL_FIRST; while [ "$p" -le "$FLY_TUNNEL_LAST" ] && port_busy "$p"; do p=$((p + 1)); done
   [ "$p" -le "$FLY_TUNNEL_LAST" ] || die 1 "no free port on 127.0.0.1 from $FLY_TUNNEL_FIRST to $FLY_TUNNEL_LAST"
@@ -413,7 +547,7 @@ fly_open() { local n="$1" app s p i=0 a log fifo
   say "the tunnel to $n is closed"; }
 
 # --- shell: a login shell as ade (Fly's SSH certificates are for root, so root becomes ade) -----------------------
-fly_shell() { local n="$1" app s a; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; s="$(fly_state "$n")"
+fly_shell() { local n="$1" app s a; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; [ -z "$(fly_get "$n" upgrading)" ] || die 1 "$(fly_unfinished "$n")"; s="$(fly_state "$n")"
   [ "$s" = started ] || die 1 "$n is not running on Fly.io ($s); ade-computer up $n starts it"
   a=(ssh console --app="$app" --machine="$(fly_get "$n" machine)" --user=root --quiet --command="su -l ade")
   [ -t 0 ] && [ -t 1 ] && a+=(--pty)
@@ -421,6 +555,12 @@ fly_shell() { local n="$1" app s a; fly_check "$n"; fly_ready; app="$(fly_get "$
 
 # --- stop ---------------------------------------------------------------------------------------------------------
 fly_stop() { local n="$1" app gb; fly_check "$n"; fly_ready; app="$(fly_get "$n" app)"; gb="$(fly_get "$n" home)"
+  # an unfinished upgrade: whatever Machine Fly lists is stopped, and the upgrade is still to be finished
+  if [ -n "$(fly_get "$n" upgrading)" ]; then local id ids
+    ids="$(fly_machine_ids "$app")" || die 1 "fly could not list $app's Machines; one may be running and billed (fly machine list --app=$app)"
+    [ -z "$ids" ] || fly_owned "$n" "$app" "$ids" || die 1 "$n: a Machine in $app does not name $n in its metadata (ade_computer=$n); nothing stopped (check it in Fly's dashboard)"
+    for id in $ids; do fly_machine_stop "$n" "$id" || die 1 "fly could not stop $n; it may still be running and billed (fly machine list --app=$app)"; done
+    say "no Machine of $n is running; $(fly_unfinished "$n")"; return 0; fi
   # a half-made computer: Fly is asked whether there is a Machine after all (the record may have missed it)
   fly_adopt "$n"; case $? in
     1) die 1 "$n is half made on Fly.io; Fly lists no Machine in $app to stop (ade-computer rm $n removes what was made)" ;;
@@ -482,7 +622,7 @@ fly_rm() { local n="$1" yes=0 forget=0 app ids vols what i
   what="Remove the Fly computer $n? This deletes, at Fly.io:"
   for i in $ids; do what="$what the Machine $i,"; done
   for i in $vols; do what="$what the volume $i ($FLY_VOLUME: the home and everything in it),"; done
-  what="$what and the app $app."
+  what="$what and the app $app. Snapshots taken of the volume may stay at Fly.io until their retention ends."
   if [ "$yes" = 0 ]; then
     fly_has_tty || die 2 "rm asks first and there is no terminal to ask at; add --yes to delete $n's Machine, volume and app at Fly.io"
     fly_ask "$what Type yes:" || { say "nothing removed"; return 0; }

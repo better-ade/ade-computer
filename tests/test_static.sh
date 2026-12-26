@@ -484,7 +484,20 @@ docs_fly_image() { T=docs_fly_image; local f0="$FAILS" f t
   done
   [ "$FAILS" = "$f0" ] && pass; }
 
+# PC29 AC10: the self-host guide is linked from the README, covers its topics, and prices a snapshot as the launcher does
+docs_self_host() { T=docs_self_host; local f0="$FAILS" d=docs/self-host.md t w p free
+  [ -f "$d" ] || { fail "$d is not there"; return; }
+  grep -qF '](docs/self-host.md)' README.md || fail "the README does not link $d"
+  t="$(tr '\n' ' ' < "$d" | tr -s ' ')"
+  for w in 'Docker' 'Fly.io' 'Ubuntu 24.04' 'install.sh' 'first 8 characters' 'ade-computer upgrade ' 'ade-computer backup ' '--daily' \
+      '--snapshot-id' 'not tried' 'ade-computer rm ' 'sign-ins' 'newer home'; do
+    printf '%s' "$t" | grep -qF -- "$w" || fail "$d does not say '$w'"; done
+  p="$(awk '$2 == "snapshot_gb_month" { print $3 }' lib/fly-prices.txt)"; free="$(awk '$2 == "snapshot_free_gb" { print $3 }' lib/fly-prices.txt)"
+  [ -n "$p" ] && printf '%s' "$t" | grep -qF "\$$p/GB/month" && printf '%s' "$t" | grep -qF "first $free GB free" || fail "$d's snapshot price is not lib/fly-prices.txt's"
+  grep -q "^text a snapshot: \$$p/GB/month .*first $free GB free" lib/fly-prices.txt || fail "lib/fly-prices.txt's text does not match its rate"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
-not_ade_filter; static_dockerignore; docker_info_one_place; docs_fly_image
+not_ade_filter; static_dockerignore; docker_info_one_place; docs_fly_image; docs_self_host
 [ "$FAILS" = 0 ] && echo ok

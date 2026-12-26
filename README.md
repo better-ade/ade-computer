@@ -310,7 +310,8 @@ bin/ade-computer rm demo --forget        # only when rm says Fly has no app of d
 
 What `up --on fly` makes, in your organisation and region: one Fly app `ade-computer-<name>-<6 hex>` (app names are
 global on Fly), one Machine (`shared-cpu-2x`, 4096 MB unless `--cpus`, `--memory`, `--cpu-kind performance`) and one
-10 GB volume `ade_home` at `/home/ade` (`--home-size`; Fly's scheduled snapshots off). Fly runs the released image of
+10 GB volume `ade_home` at `/home/ade` (`--home-size`; snapshots off unless you turn them on with `backup`; see
+[Host it yourself](docs/self-host.md)). Fly runs the released image of
 this launcher's version, `ghcr.io/better-ade/computer:<version>` (public, with an x86_64 build, as Fly's Machines are;
 a release never replaces a published version): Fly downloads it, nothing is built and nothing is pushed from here.
 `--image` takes another release (`ghcr.io/better-ade/computer:<x.y.z>`), a digest of one

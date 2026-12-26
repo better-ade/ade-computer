@@ -284,7 +284,7 @@ fly_stop_rm_and_leftovers() { T=fly_stop_rm_and_leftovers; local f0="$FAILS" app
   [ "$RC" = 2 ] && [ "$(ncalls destroy)" = 0 ] || fail "a test setting answered the question about deleting"
   ac rm web --keep-home; [ "$RC" = 2 ] && [ "$(ncalls destroy)" = 0 ] || fail "rm --keep-home on Fly is not refused"
   at no rm web
-  printf '%s\n' "$OUT" | grep -q "the Machine 0123456789abcd, the volume vol_fake0123abcd (ade_home: the home and everything in it), and the app $app. Type yes:" ||
+  printf '%s\n' "$OUT" | grep -q "the Machine 0123456789abcd, the volume vol_fake0123abcd (ade_home: the home and everything in it), and the app $app. Snapshots taken of the volume may stay at Fly.io until their retention ends. Type yes:" ||
     fail "the question does not name the Machine, the volume and the app: $OUT"
   [ "$(ncalls destroy)" = 0 ] || fail "a no deleted something"
   : > "$FAKE_FLY_DIR/calls"; at yes rm web
@@ -739,8 +739,158 @@ fly_docs() { T=fly_docs; local f0="$FAILS" c="$R/.ade/context/computer.md" r="$R
   grep -q '^date 2026-11-22$' "$R/lib/fly-prices.txt" && grep -q '^page https://fly.io/docs/about/pricing/$' "$R/lib/fly-prices.txt" || fail "the prices have no date or page"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# --- PC29: upgrade in place, backup, self-host ----------------------------------------------------------------------
+OLD=ghcr.io/better-ade/computer:0.1.12; NEW="ghcr.io/better-ade/computer:$(cat "$R/VERSION")"
+VOL=vol_fake0123abcd; M1=1123456789abcd
+rec_of() { sed -n "s/^$2=//p" "$HOME/.config/ade/computers/$1/fly"; }
+# old_web <case>: a computer "web" on Fly made with the older image; the calls so far are forgotten
+old_web() { fresh "$1"; up_fly web --image "$OLD"; app="$(app_of web)"; A="$FAKE_FLY_DIR/apps/$app"; : > "$FAKE_FLY_DIR/calls"; }
+# knob_off <name>...: a fake-fly knob is set aside (moved, nothing is deleted)
+knob_off() { local k; for k in "$@"; do [ ! -e "$FAKE_FLY_DIR/$k" ] || mv "$FAKE_FLY_DIR/$k" "$TMP/knob-off"; done; }
+changed() { calls | grep -E '^(apps (create|destroy)|secrets |volumes (create|destroy|update|snapshots)|machine (run|destroy|stop|start)|ips allocate)'; }
+no_rm_hint() { ! printf '%s\n%s\n' "$OUT" "$ERR" | grep -q 'ade-computer rm'; }
+kept() { printf '%s\n%s\n' "$OUT" "$ERR" | grep -q 'home volume is kept: ade-computer upgrade web finishes it'; }
+
+fly_upgrade_keeps_home() { T=fly_upgrade_keeps_home; local f0="$FAILS" app A run w
+  old_web upk
+  [ "$(rec_of web image)" = "$OLD" ] || fail "up does not record the image: $(rec_of web image)"
+  ac upgrade web --yes; [ "$RC" = 0 ] || fail "upgrade --yes failed: $RC $ERR"
+  [ "$(changed | awk '{print $1" "$2}' | tr '\n' ,)" = "machine stop,machine destroy,machine run," ] || fail "not stop, destroy, run only: $(changed)"
+  [ "$(cat "$A/image")" = "$NEW" ] || fail "the new Machine does not run the released image: $(cat "$A/image")"
+  [ "$(cat "$A/mounted")" = "$VOL:/home/ade" ] || fail "the recorded volume id is not mounted: $(cat "$A/mounted")"
+  run="$(calls | grep '^machine run')"
+  for w in "--app=$app" "--region=$REG" "--vm-cpu-kind=shared" "--vm-cpus=2" "--vm-memory=4096" "--file-secret=/run/ade-computer/password=ADE_COMPUTER_PW_B64" "--env=ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password" "--restart=on-failure" "--metadata=ade_computer=web"; do
+    printf '%s' "$run" | grep -qF -- "$w " || fail "machine run lacks $w"; done
+  [ "$(rec_of web machine)" = "$M1" ] && [ "$(rec_of web image)" = "$NEW" ] && [ -z "$(rec_of web upgrading)" ] && [ "$(rec_of web volume)" = "$VOL" ] ||
+    fail "the record does not hold the new ids and image: $(cat "$HOME/.config/ade/computers/web/fly")"
+  : > "$FAKE_FLY_DIR/calls"; ac upgrade web --image "$OLD" --yes
+  [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$OLD" ] && [ "$(rec_of web image)" = "$OLD" ] || fail "--image is not run: $RC $ERR"
+  # a stopped computer is upgraded too
+  ac stop web; ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/state")" = started ] || fail "a stopped computer is not upgraded: $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_asks() { T=fly_upgrade_asks; local f0="$FAILS" app A rec w
+  old_web upa; rec="$(cat "$HOME/.config/ade/computers/web/fly")"
+  ac upgrade web; [ "$RC" = 2 ] && printf '%s' "$ERR" | grep -q -- '--yes' || fail "no terminal and no --yes is not exit 2: $RC $ERR"
+  at no upgrade web; [ "$RC" = 0 ] || fail "a no is not exit 0: $RC"
+  for w in "$OLD" "$NEW" 'is down' 'per 30 days' 'ade-computer backup web' 'dashboard' 'Type yes:' 'nothing changed'; do
+    printf '%s' "$OUT" | grep -qF -- "$w" || fail "the question does not say '$w': $OUT"; done
+  [ -z "$(changed)" ] && [ "$(cat "$HOME/.config/ade/computers/web/fly")" = "$rec" ] || fail "a no changed something: $(changed)"
+  at yes upgrade web; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] || fail "a yes does not upgrade: $OUT"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_refuses() { T=fly_upgrade_refuses; local f0="$FAILS" app A f h="$TMP/upr" p
+  # refused <why> <exit>: the command just run exited <exit> and changed nothing at Fly
+  refused() { [ "$RC" = "$2" ] && [ -z "$(changed)" ] || fail "$1: exit $RC (wanted $2), $ERR, $(changed)"; }
+  old_web upr; f="$HOME/.config/ade/computers/web/fly"
+  ac up loc --image ade-computer:dev; ac upgrade loc --yes; refused "a computer on this machine" 2
+  printf '%s' "$ERR" | grep -q 'rm loc --keep-home' && printf '%s' "$ERR" | grep -q 'up loc' || fail "a local computer is not told the way: $ERR"
+  ac upgrade nothere --yes; refused "no such computer" 4
+  ac upgrade web --image ubuntu:24.04 --yes; refused "an image outside FLY_RE_IMAGE" 2
+  ac upgrade web --image --yes; refused "no image after --image" 2
+  ac upgrade web --cpus 4 --yes; refused "an unknown option" 2
+  echo bob@example.invalid > "$FAKE_FLY_DIR/account"
+  ac upgrade web --yes; refused "another account" 3
+  echo owner@example.invalid > "$FAKE_FLY_DIR/account"
+  cp "$A/meta" "$TMP/meta"; echo ade_computer=other > "$A/meta"; ac upgrade web --yes; refused "a Machine that does not name web" 1; cp "$TMP/meta" "$A/meta"
+  mv "$A/volume" "$TMP/volume"; ac upgrade web --yes; refused "the recorded volume is not at Fly" 1; mv "$TMP/volume" "$A/volume"
+  cp "$f" "$TMP/rec"; mv "$A/machine" "$TMP/machine"
+  grep -v '^machine=' "$TMP/rec" | sed 's/^made=.*/made=app,volume/' > "$f"; ac upgrade web --yes; refused "a half-made computer" 1
+  printf '%s' "$ERR" | grep -q 'half made' || fail "half made is not said: $ERR"
+  cp "$TMP/rec" "$f"; mv "$TMP/machine" "$A/machine"
+  echo 1 > "$FAKE_FLY_DIR/rc.machine-list"; ac upgrade web --yes; refused "Fly cannot list" 1; knob_off rc.machine-list
+  # the account changes at the question
+  at_held yes "$h" upgrade web & p=$!
+  if asked "$h"; then echo bob@example.invalid > "$FAKE_FLY_DIR/account"; else fail "upgrade did not ask"; fi; touch "$h.go"
+  wait "$p"; RC=$?; ERR="$(cat "$h.out")"; refused "an account that changed at the question" 3
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_resume() { T=fly_upgrade_resume; local f0="$FAILS" app A how
+  for how in rc.machine-destroy rc.machine-run fail_after.machine-run; do
+    old_web "ups-$how"
+    case "$how" in fail_after.*) : > "$FAKE_FLY_DIR/$how" ;; *) echo 1 > "$FAKE_FLY_DIR/$how" ;; esac
+    ac upgrade web --yes
+    [ "$RC" = 1 ] && kept && no_rm_hint || fail "$how: exit $RC: $OUT $ERR"
+    [ "$(rec_of web upgrading)" = "$NEW" ] && [ "$(rec_of web image)" = "$OLD" ] || fail "$how: the record does not say it is upgrading"
+    [ "$(cat "$A/volume" 2> /dev/null)" = "$VOL" ] && [ "$(ncalls '^volumes destroy')" = 0 ] || fail "$how: the volume is not kept"
+    knob_off "$how"
+    ac list; printf '%s\n' "$OUT" | grep -Eq '^web +upgrading ' || fail "$how: list does not say upgrading: $OUT"; no_rm_hint || fail "$how: list suggests rm"
+    : > "$FAKE_FLY_DIR/calls"
+    ac up web --yes; [ "$RC" = 1 ] && kept && no_rm_hint && [ -z "$(changed)" ] || fail "$how: up: $RC $ERR $(changed)"
+    ac open web; [ "$RC" = 1 ] && kept && no_rm_hint || fail "$how: open: $ERR"
+    ac shell web; [ "$RC" = 1 ] && kept && no_rm_hint || fail "$how: shell: $ERR"
+    ac stop web; no_rm_hint && kept && [ "$(ncalls '^machine start')" = 0 ] || fail "$how: stop: $OUT $ERR"
+    ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] && [ "$(cat "$A/state")" = started ] && [ -z "$(rec_of web upgrading)" ] ||
+      fail "$how: a second upgrade does not finish it: $RC $ERR"
+  done
+  # a resume with no --image goes to the image the unfinished upgrade named, not this launcher's
+  old_web ups-target; echo 1 > "$FAKE_FLY_DIR/rc.machine-run"; ac upgrade web --image ghcr.io/better-ade/computer:0.1.11 --yes; knob_off rc.machine-run
+  ac upgrade web --yes; [ "$(cat "$A/image")" = ghcr.io/better-ade/computer:0.1.11 ] || fail "a resume does not keep the target: $(cat "$A/image")"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_rollback() { T=fly_upgrade_rollback; local f0="$FAILS" app A how f
+  for how in health ips; do
+    old_web "upb-$how"
+    case "$how" in health) echo sick > "$FAKE_FLY_DIR/health"; printf 'echo stopped > "%s/state"\n' "$A" > "$FAKE_FLY_DIR/then.machine-exec" ;; ips) echo '[{"Address":"1.2.3.4"}]' > "$FAKE_FLY_DIR/ips" ;; esac
+    ac upgrade web --yes
+    [ "$RC" = 1 ] && kept && no_rm_hint && printf '%s' "$ERR" | grep -qF "ade-computer upgrade web --image $OLD" || fail "$how: the way back is not given: $RC $ERR"
+    [ "$(cat "$A/state")" = stopped ] || fail "$how: the new Machine is not stopped"
+    knob_off health then.machine-exec ips
+    ac upgrade web --image "$OLD" --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$OLD" ] && [ -z "$(rec_of web upgrading)" ] || fail "$how: going back fails: $ERR"
+  done
+  # a computer made before the image was recorded
+  old_web upb-norec; f="$HOME/.config/ade/computers/web/fly"; grep -v '^image=' "$f" > "$TMP/rec"; cp "$TMP/rec" "$f"
+  echo '[{"Address":"1.2.3.4"}]' > "$FAKE_FLY_DIR/ips"; ac upgrade web --yes
+  [ "$RC" = 1 ] && printf '%s' "$OUT$ERR" | grep -q 'old image is not recorded' || fail "an unrecorded old image is not said: $OUT $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_interrupted() { T=fly_upgrade_interrupted; local f0="$FAILS" app A sig step p i
+  for sig in INT TERM HUP; do for step in stop destroy run exec; do
+    old_web "upi-$sig-$step"
+    # the signal goes to the launcher's process group while that fly call is running
+    printf 'touch "%s/reached"; sleep 1\n' "$FAKE_FLY_DIR" > "$FAKE_FLY_DIR/then.machine-$step"
+    ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 python3 -I -c "$PGRP" "$L" upgrade web --yes > "$TMP/out" 2> "$TMP/err" < /dev/null & p=$!
+    i=0; until [ -e "$FAKE_FLY_DIR/reached" ] || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    knob_off "then.machine-$step"; kill -s "$sig" -- "-$p" 2> /dev/null; wait "$p"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+    [ "$RC" = 1 ] && kept && no_rm_hint || fail "$sig at $step: exit $RC: $ERR"
+    [ ! -e "$A/machine" ] || [ "$(cat "$A/state")" = stopped ] || fail "$sig at $step: a Machine is left running"
+    ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] || fail "$sig at $step: not finished by a second upgrade: $ERR"
+  done; done
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_backup() { T=fly_backup; local f0="$FAILS" app A w
+  old_web bk
+  ac backup web; [ "$RC" = 2 ] && [ -z "$(changed)" ] || fail "no terminal and no --yes: $RC $(changed)"
+  at no backup web
+  for w in '$0.08/GB/month' '10 GB free' 'sign-ins' '5 days' 'Type yes:'; do printf '%s' "$OUT" | grep -qF -- "$w" || fail "the question does not say '$w': $OUT"; done
+  [ -z "$(changed)" ] || fail "a no changed something: $(changed)"
+  ac backup web --yes; [ "$RC" = 0 ] && [ "$(changed | sed 's/ $//')" = "volumes snapshots create --app=$app -- $VOL" ] || fail "not one snapshot of the recorded volume: $RC $ERR $(changed)"
+  : > "$FAKE_FLY_DIR/calls"; cp "$A/meta" "$TMP/meta"; echo ade_computer=other > "$A/meta"
+  ac backup web --yes; [ "$RC" = 1 ] && [ -z "$(changed)" ] || fail "a Machine that does not name web: $RC $(changed)"; cp "$TMP/meta" "$A/meta"
+  echo bob@example.invalid > "$FAKE_FLY_DIR/account"; ac backup web --yes; [ "$RC" = 3 ] && [ -z "$(changed)" ] || fail "another account: $RC"
+  echo owner@example.invalid > "$FAKE_FLY_DIR/account"
+  echo 1 > "$FAKE_FLY_DIR/rc.volumes-snapshots"; ac backup web --yes; [ "$RC" = 1 ] && printf '%s' "$ERR" | grep -q 'no snapshot was made' || fail "a failure: $RC $ERR"
+  ac up loc --image ade-computer:dev; : > "$FAKE_FLY_DIR/calls"; ac backup loc --yes; [ "$RC" = 2 ] && [ -z "$(calls)" ] && printf '%s' "$ERR" | grep -q 'rm loc --keep-home' || fail "a local computer: $RC $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_backup_daily() { T=fly_backup_daily; local f0="$FAILS" app A
+  old_web bkd
+  ac backup web --daily; [ "$RC" = 2 ] && [ -z "$(changed)" ] || fail "--daily does not ask: $RC $(changed)"
+  at yes backup web --daily; [ "$RC" = 0 ] && printf '%s' "$OUT" | grep -q 'sign-ins' && [ "$(changed | sed 's/ $//')" = "volumes update --app=$app --scheduled-snapshots=true -- $VOL" ] || fail "--daily: $RC $OUT $(changed)"
+  : > "$FAKE_FLY_DIR/calls"; ac backup web --no-daily; [ "$RC" = 0 ] && [ "$(changed | sed 's/ $//')" = "volumes update --app=$app --scheduled-snapshots=false -- $VOL" ] || fail "--no-daily: $RC $ERR $(changed)"
+  : > "$FAKE_FLY_DIR/calls"; ac backup web --daily --no-daily --yes; [ "$RC" = 2 ] && [ -z "$(changed)" ] || fail "both is not refused: $RC"
+  : > "$FAKE_FLY_DIR/calls"; up_fly web2; calls | grep -q '^volumes create .*--scheduled-snapshots=false' || fail "up no longer keeps snapshots off"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_rm_names_snapshots() { T=fly_rm_names_snapshots; local f0="$FAILS" app A
+  old_web rmsn; at no rm web
+  printf '%s' "$OUT" | grep -qF 'Snapshots taken of the volume may stay at Fly.io until their retention ends.' || fail "rm's question does not say snapshots may remain: $OUT"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 fly_off_by_default; fly_preflight; fly_asks_before_spending; fly_no_public_address; fly_password_not_in_argv
 fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_up_race; fly_rm_other_account
 fly_rm_forget; fly_up_account_switch; fly_time_zone; fly_hostile; fly_docs
 fly_released_image; fly_build_option; docker_hangs_list; docker_hangs_fly_up
+fly_upgrade_keeps_home; fly_upgrade_asks; fly_upgrade_refuses; fly_upgrade_resume; fly_upgrade_rollback; fly_upgrade_interrupted
+fly_backup; fly_backup_daily; fly_rm_names_snapshots
 [ "$FAILS" = 0 ] && echo ok

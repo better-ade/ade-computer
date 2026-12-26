@@ -11,6 +11,8 @@ rate performance_ram_included_gb_per_vcpu 2
 rate ram_gb_second 0.000002316
 rate rootfs_gb_month 0.15
 rate volume_gb_month 0.15
+rate snapshot_gb_month 0.08
+rate snapshot_free_gb 10
 markup ams 1.038461538
 markup iad 1
 markup ord 1.25
@@ -30,6 +32,7 @@ markup nrt 1.307692308
 markup yyz 1.115384615
 text the page's table (iad, ewr): shared-cpu-2x with 2GB $13.39/month, additional RAM $6.00/GB/month, performance-2x with 4GB $66.00/month
 text a stopped Machine: $0.15/GB/month of its root filesystem (this image, 0.1.10 on amd64, is about 5.3 GB unpacked on 2026-12-17: about $0.80/month)
-text a volume: $0.15/GB/month of its size, running, stopped or detached; scheduled snapshots are off
+text a volume: $0.15/GB/month of its size, running, stopped or detached; snapshots are off unless you turn them on
+text a snapshot: $0.08/GB/month of what is stored, the first 10 GB free
 text building the image on Fly's builders and keeping it in Fly's registry: no charge on that day
 text outbound data: $0.02/GB from North America and Europe; no public address is allocated, so none is billed

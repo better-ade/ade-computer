@@ -47,8 +47,13 @@ case "$key" in
   volumes-list) [ -d "$D" ] || exit 1; if [ -e "$D/volume" ]; then printf '[\n  {\n    "id": "%s",\n    "name": "ade_home"\n  }\n]\n' "$(cat "$D/volume")"; else echo '[]'; fi ;;
   volumes-destroy) i="$(last "$@")"; [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$i" ] ||
       { echo "Error: failed destroying volume: failed to destroy volume $i: volume not found" >&2; exit 1; }; rm -f "$D/volume" ;;
-  machine-run) [ -d "$D" ] || exit 1; echo 0123456789abcd > "$D/machine"; echo started > "$D/state"
+  machine-run) [ -d "$D" ] || exit 1; k="$(cat "$D/runs" 2> /dev/null || echo 0)"; echo $((k + 1)) > "$D/runs"
+    echo "${k}123456789abcd" > "$D/machine"; echo started > "$D/state"; W=volume arg "$@" > "$D/mounted"
+    p=""; for a in "$@"; do [ "$p" != -- ] || { printf '%s' "$a" > "$D/image"; break; }; p="$a"; done
     W=metadata arg "$@" > "$D/meta"; echo "Machine started" ;;
+  # volumes snapshots create <id>, volumes update <id>: only of the volume the app has
+  volumes-snapshots) [ "${3:-}" = create ] && [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$(last "$@")" ] || exit 1; echo "Snapshot scheduled" ;;
+  volumes-update) [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$(last "$@")" ] || exit 1; echo "Updated" ;;
   machine-list) [ -d "$D" ] || exit 1
     case " $* " in
       *" --quiet "*) [ ! -e "$D/machine" ] || cat "$D/machine" ;;
