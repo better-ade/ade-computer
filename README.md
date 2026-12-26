@@ -108,7 +108,7 @@ against a sha256 before use (the Gemini CLI, from npm, against the registry's sh
 - **Desktop apps** (each in the menu and on the Desktop): VSCodium (`code`: the open build of VS Code, with the
   Open VSX extension shop; `--password-store=basic` because there is no keyring; telemetry off in a new home; an older
   computer's VS Code settings stay in `~/.config/Code`, unused), the desktop's terminal, the ADE terminal (`better-ade/ade-terminal`), PuTTY (`putty`, `plink`,
-  `puttygen`), DBeaver Community, DB Browser for SQLite, and the clients `psql`, `mysql` and `sqlite3`.
+  `puttygen`), DBeaver Community, DB Browser for SQLite, a PDF viewer (Atril), LibreOffice Writer, Calc and Impress, and the clients `psql`, `mysql` and `sqlite3`.
 - **The browser's and the editor's sandbox:** `chromium` and `code` (from the menu or typed in a terminal) keep their own
   sandbox wherever the computer can make a user namespace (Docker Desktop on a Mac can). Where it cannot (Docker's
   default seccomp profile on a Linux machine refuses them), they run with `--no-sandbox`: then a hostile web page, or a
