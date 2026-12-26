@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The image gets ade-cli 0.2.25 (from 0.2.24; optional usage sharing, off unless you say yes) and the ADE terminal
+  0.47.0 (from 0.41.0) (PC27).
+
 ## 0.1.12
 
 - Fly computers run the released image (PC26): with no `--image`, `up <name> --on fly` runs

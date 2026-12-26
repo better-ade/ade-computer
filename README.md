@@ -78,7 +78,7 @@ pinned to a version), everything else is in `image/versions.env`, downloaded ove
 against a sha256 before use (the Gemini CLI, from npm, against the registry's sha512 integrity). `image/third-party.txt`
 (in the image at `/usr/local/share/ade-computer/third-party.txt`) lists each program, its licence and where it comes from.
 
-- **ADE:** `ade` from ade-cli's release v0.2.24, checked against the pinned sha256 and against the one that release's
+- **ADE:** `ade` from ade-cli's release v0.2.25, checked against the pinned sha256 and against the one that release's
   own `release.json` (itself pinned) names. `/etc/ade-computer` (one line: this image's version) tells `ade` it runs in
   an ADE Computer.
 - **Claude Code** is not in the image: each new computer downloads it from Anthropic when it first starts (about
