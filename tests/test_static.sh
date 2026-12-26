@@ -167,7 +167,7 @@ pins_current() { T=pins_current; local f0="$FAILS" n v floor bad pk ck VER
     printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { fail "$n is not a release version: '$v'"; continue; }
     ! older "$v" "$floor" || fail "$n is $v, older than $floor"
   done <<'EOF'
-ADE_CLI_VERSION 0.2.25
+ADE_CLI_VERSION 0.2.26
 CLAUDE_VERSION 2.1.332
 ADE_TERMINAL_VERSION 0.47.0
 ADE_COMPUTER_VERSION 0.1.12
