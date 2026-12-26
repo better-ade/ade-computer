@@ -1,6 +1,6 @@
 # PC29: a Fly computer you can keep: upgrade it in place, back up its home, host it yourself
 
-Status: draft for the owner. Planning approved 2026-12-26 (self-hosting, option A: harden the Fly driver). Nothing built.
+Status: draft for the owner. Planning approved 2026-12-26 (self-hosting, option A: harden the Fly driver). Built on branch pc29-fly-upgrade-backup; G1 passed, G2 not run.
 Risk: **high** (hosting, sign-in, cost, and a failure can cost the person their home volume).
 Verification: `bash tests/run.sh` (fake `fly`, no network, no account).
 After: PC4 (Fly driver), PC26 (Fly runs the released image).

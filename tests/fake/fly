@@ -8,7 +8,8 @@
 # (do it, then exit 1), stop_noop (machine stop succeeds and changes nothing),
 # exec_seconds (machine exec waits that long first), stop_seconds (machine stop waits that long first),
 # fail_next.<cmd>-<sub> (holds N: the next N such calls exit 1, nothing done), then.<cmd>-<sub> (a bash script run
-# after such a call). status --app=<app> fails with fly's "Could not find App" for an app it does not have. proxy --watch-stdin ends at the end of its standard input, as fly's does.
+# after such a call), linger (a destroyed Machine stays listed, first, as destroyed, as the Machines API can return it). machine
+# stop and exec answer only for the id of the Machine there is. status --app=<app> fails with fly's "Could not find App" for an app it does not have. proxy --watch-stdin ends at the end of its standard input, as fly's does.
 # machine destroy and volumes destroy of an id the app does not have fail with flyctl's own words for a 404 from the
 # Machines API (flyctl internal/command/machine/select.go and destroy.go, internal/command/volumes/destroy.go;
 # fly-go flaps/flaps_machines.go and flaps_volumes.go; the API's "machine not found" and "volume not found").
@@ -47,7 +48,11 @@ case "$key" in
   volumes-list) [ -d "$D" ] || exit 1; if [ -e "$D/volume" ]; then printf '[\n  {\n    "id": "%s",\n    "name": "ade_home"\n  }\n]\n' "$(cat "$D/volume")"; else echo '[]'; fi ;;
   volumes-destroy) i="$(last "$@")"; [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$i" ] ||
       { echo "Error: failed destroying volume: failed to destroy volume $i: volume not found" >&2; exit 1; }; rm -f "$D/volume" ;;
-  machine-run) [ -d "$D" ] || exit 1; k="$(cat "$D/runs" 2> /dev/null || echo 0)"; echo $((k + 1)) > "$D/runs"
+  # one Machine per volume: refused while there is a Machine, or for a volume the app does not have
+  machine-run) [ -d "$D" ] || exit 1; v="$(W=volume arg "$@")"; v="${v%%:*}"
+    [ ! -e "$D/machine" ] && [ -e "$D/volume" ] && { [ "$v" = ade_home ] || [ "$v" = "$(cat "$D/volume")" ]; } ||
+      { echo "Error: failed to launch VM: no volume free to attach (fake)" >&2; exit 1; }
+    k="$(cat "$D/runs" 2> /dev/null || echo 0)"; echo $((k + 1)) > "$D/runs"
     echo "${k}123456789abcd" > "$D/machine"; echo started > "$D/state"; W=volume arg "$@" > "$D/mounted"
     p=""; for a in "$@"; do [ "$p" != -- ] || { printf '%s' "$a" > "$D/image"; break; }; p="$a"; done
     W=metadata arg "$@" > "$D/meta"; echo "Machine started" ;;
@@ -56,16 +61,19 @@ case "$key" in
   volumes-update) [ -e "$D/volume" ] && [ "$(cat "$D/volume")" = "$(last "$@")" ] || exit 1; echo "Updated" ;;
   machine-list) [ -d "$D" ] || exit 1
     case " $* " in
-      *" --quiet "*) [ ! -e "$D/machine" ] || cat "$D/machine" ;;
-      *) if [ -e "$D/machine" ]; then printf '[\n  {\n    "id": "%s",\n    "state": "%s",\n    "region": "ams",\n    "config": {\n      "metadata": {\n        "%s": "%s"\n      }\n    }\n  }\n]\n' "$(cat "$D/machine")" "$(cat "$D/state")" \
-           "$(sed 's/=.*//' "$D/meta")" "$(sed 's/^[^=]*=//' "$D/meta")"
-         else echo '[]'; fi ;;
+      *" --quiet "*) [ ! -e "$D/gone" ] || cat "$D/gone"; [ ! -e "$D/machine" ] || cat "$D/machine" ;;
+      *) sep=""; echo '['
+         one() { printf '%s  {\n    "id": "%s",\n    "state": "%s",\n    "region": "ams",\n    "config": {\n      "metadata": {\n        "%s": "%s"\n      }\n    }\n  }\n' "$sep" "$1" "$2" \
+           "$(sed 's/=.*//' "$D/meta")" "$(sed 's/^[^=]*=//' "$D/meta")"; sep=","; }
+         [ ! -e "$D/gone" ] || one "$(cat "$D/gone")" destroyed
+         [ ! -e "$D/machine" ] || one "$(cat "$D/machine")" "$(cat "$D/state")"
+         echo ']' ;;
     esac ;;
-  machine-stop) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/stop_seconds" ] || sleep "$(cat "$F/stop_seconds")"; [ -e "$F/stop_noop" ] || echo stopped > "$D/state" ;;
+  machine-stop) [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$(last "$@")" ] || exit 1; [ ! -e "$F/stop_seconds" ] || sleep "$(cat "$F/stop_seconds")"; [ -e "$F/stop_noop" ] || echo stopped > "$D/state" ;;
   machine-start) [ -e "$D/machine" ] || exit 1; echo started > "$D/state" ;;
   machine-destroy) i="$(last "$@")"; [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "$i" ] ||
-      { echo "Error: could not get machine $i: failed to get VM $i: machine not found" >&2; exit 1; }; rm -f "$D/machine" "$D/state" ;;
-  machine-exec) [ -e "$D/machine" ] || exit 1; [ ! -e "$F/exec_seconds" ] || sleep "$(cat "$F/exec_seconds")"; if [ -e "$F/health" ]; then cat "$F/health"; else echo healthy; fi ;;
+      { echo "Error: could not get machine $i: failed to get VM $i: machine not found" >&2; exit 1; }; [ ! -e "$F/linger" ] || cp "$D/machine" "$D/gone"; rm -f "$D/machine" "$D/state" ;;
+  machine-exec) [ -e "$D/machine" ] && [ "$(cat "$D/machine")" = "${@:$(($# - 1)):1}" ] || exit 1; [ ! -e "$F/exec_seconds" ] || sleep "$(cat "$F/exec_seconds")"; if [ -e "$F/health" ]; then cat "$F/health"; else echo healthy; fi ;;
   ips-list) [ -d "$D" ] || exit 1; if [ -e "$F/ips" ]; then cat "$F/ips"; else echo '[]'; fi ;;
   proxy-*) p="$(last "$@")"; p="${p%%:*}"; echo $$ > "$F/proxy.pid"; w=0; case " $* " in *" --watch-stdin "*) w=1 ;; esac
     exec python3 -I -c 'import os, socket, sys, threading, time

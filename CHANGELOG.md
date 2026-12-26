@@ -5,7 +5,8 @@
 - Computers on Fly.io (PC29): `upgrade <name>` replaces the Machine with the released image (or `--image`) and keeps
   the home volume; `backup <name>` takes a snapshot of it, `--daily` / `--no-daily` sets a schedule, both only after a
   yes. New guide: [Host it yourself](docs/self-host.md). `up` now records the image in the computer's record; an older
-  launcher refuses a record with the new keys. The home is not converted between versions.
+  launcher refuses a record with the new keys: update that launcher rather than removing what the record names. The home
+  is not converted between versions.
 
 ## 0.1.13
 

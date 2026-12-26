@@ -67,7 +67,7 @@ There is no restore command. By hand, with `fly`, a snapshot becomes a new volum
 
 ```
 fly volumes snapshots list --app=<app> <volume id>
-fly volumes create ade_home --app=<app> --region=<region> --snapshot-id <snapshot id> -s <size in GB>
+fly volumes create ade_home --app=<app> --region=<region> --snapshot-id <snapshot id> --scheduled-snapshots=false -s <size in GB>
 ```
 
 Then set `volume=` in `~/.config/ade/computers/<name>/fly` to the new volume's id and run

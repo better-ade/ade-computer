@@ -773,6 +773,7 @@ fly_upgrade_asks() { T=fly_upgrade_asks; local f0="$FAILS" app A rec w
   old_web upa; rec="$(cat "$HOME/.config/ade/computers/web/fly")"
   ac upgrade web; [ "$RC" = 2 ] && printf '%s' "$ERR" | grep -q -- '--yes' || fail "no terminal and no --yes is not exit 2: $RC $ERR"
   at no upgrade web; [ "$RC" = 0 ] || fail "a no is not exit 0: $RC"
+  printf '%s' "$OUT" | grep -q 'from its pricing page' || fail "the question does not say where the prices are from: $OUT"
   for w in "$OLD" "$NEW" 'is down' 'per 30 days' 'ade-computer backup web' 'dashboard' 'Type yes:' 'nothing changed'; do
     printf '%s' "$OUT" | grep -qF -- "$w" || fail "the question does not say '$w': $OUT"; done
   [ -z "$(changed)" ] && [ "$(cat "$HOME/.config/ade/computers/web/fly")" = "$rec" ] || fail "a no changed something: $(changed)"
@@ -820,8 +821,10 @@ fly_upgrade_resume() { T=fly_upgrade_resume; local f0="$FAILS" app A how
     ac open web; [ "$RC" = 1 ] && kept && no_rm_hint || fail "$how: open: $ERR"
     ac shell web; [ "$RC" = 1 ] && kept && no_rm_hint || fail "$how: shell: $ERR"
     ac stop web; no_rm_hint && kept && [ "$(ncalls '^machine start')" = 0 ] || fail "$how: stop: $OUT $ERR"
+    : > "$FAKE_FLY_DIR/calls"
     ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] && [ "$(cat "$A/state")" = started ] && [ -z "$(rec_of web upgrading)" ] ||
       fail "$how: a second upgrade does not finish it: $RC $ERR"
+    [ "$how" != fail_after.machine-run ] || [ "$(ncalls "^machine destroy .*$M1")" = 1 ] || fail "$how: the leftover Machine is not removed first: $(changed)"
   done
   # a resume with no --image goes to the image the unfinished upgrade named, not this launcher's
   old_web ups-target; echo 1 > "$FAKE_FLY_DIR/rc.machine-run"; ac upgrade web --image ghcr.io/better-ade/computer:0.1.11 --yes; knob_off rc.machine-run
@@ -831,11 +834,11 @@ fly_upgrade_resume() { T=fly_upgrade_resume; local f0="$FAILS" app A how
 fly_upgrade_rollback() { T=fly_upgrade_rollback; local f0="$FAILS" app A how f
   for how in health ips; do
     old_web "upb-$how"
-    case "$how" in health) echo sick > "$FAKE_FLY_DIR/health"; printf 'echo stopped > "%s/state"\n' "$A" > "$FAKE_FLY_DIR/then.machine-exec" ;; ips) echo '[{"Address":"1.2.3.4"}]' > "$FAKE_FLY_DIR/ips" ;; esac
+    case "$how" in health) echo sick > "$FAKE_FLY_DIR/health" ;; ips) echo '[{"Address":"1.2.3.4"}]' > "$FAKE_FLY_DIR/ips" ;; esac
     ac upgrade web --yes
     [ "$RC" = 1 ] && kept && no_rm_hint && printf '%s' "$ERR" | grep -qF "ade-computer upgrade web --image $OLD" || fail "$how: the way back is not given: $RC $ERR"
-    [ "$(cat "$A/state")" = stopped ] || fail "$how: the new Machine is not stopped"
-    knob_off health then.machine-exec ips
+    [ "$(cat "$A/state")" = stopped ] && [ "$(ncalls "^machine stop .*$M1")" -ge 1 ] || fail "$how: the new Machine is not stopped"
+    knob_off health ips
     ac upgrade web --image "$OLD" --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$OLD" ] && [ -z "$(rec_of web upgrading)" ] || fail "$how: going back fails: $ERR"
   done
   # a computer made before the image was recorded
@@ -856,6 +859,67 @@ fly_upgrade_interrupted() { T=fly_upgrade_interrupted; local f0="$FAILS" app A s
     [ ! -e "$A/machine" ] || [ "$(cat "$A/state")" = stopped ] || fail "$sig at $step: a Machine is left running"
     ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] || fail "$sig at $step: not finished by a second upgrade: $ERR"
   done; done
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# a signal to the launcher's process group while fly's machine <step> runs, in an upgrade of web
+upgrade_signal() { local sig="$1" step="$2" p i
+  printf 'touch "%s/reached"; sleep 1\n' "$FAKE_FLY_DIR" > "$FAKE_FLY_DIR/then.machine-$step"
+  ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 python3 -I -c "$PGRP" "$L" upgrade web --yes > "$TMP/out" 2> "$TMP/err" < /dev/null & p=$!
+  i=0; until [ -e "$FAKE_FLY_DIR/reached" ] || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  knob_off "then.machine-$step"; kill -s "$sig" -- "-$p" 2> /dev/null; wait "$p"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"; }
+may_bill() { printf '%s' "$ERR" | grep -q 'may still be running and billed' && printf '%s' "$ERR" | grep -q 'ade-computer stop web'; }
+
+fly_upgrade_old_machine_listed() { T=fly_upgrade_old_machine_listed; local f0="$FAILS" app A
+  old_web upg; : > "$FAKE_FLY_DIR/linger"
+  ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(rec_of web machine)" = "$M1" ] && [ -z "$(rec_of web upgrading)" ] ||
+    fail "the destroyed Machine still listed is taken as the new one: $RC $(rec_of web machine) $ERR"
+  old_web upg2; : > "$FAKE_FLY_DIR/linger"
+  upgrade_signal INT run
+  [ "$RC" = 1 ] && kept && [ "$(cat "$A/state")" = stopped ] || fail "with the old Machine still listed the new one is left running: $RC $(cat "$A/state") $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_interrupt_warns() { T=fly_upgrade_interrupt_warns; local f0="$FAILS" app A
+  old_web upw; upgrade_signal INT run
+  [ "$RC" = 1 ] && may_bill || fail "an interrupt at the launch does not say a Machine may still appear: $ERR"
+  # the listing that asks whose the Machines are fails
+  old_web upw2
+  printf 'echo 1 > "%s/fail_next.machine-list"\n' "$FAKE_FLY_DIR" > "$FAKE_FLY_DIR/then.machine-list.later"
+  printf 'mv "%s/then.machine-list.later" "%s/then.machine-list"; touch "%s/reached"; sleep 1\n' "$FAKE_FLY_DIR" "$FAKE_FLY_DIR" "$FAKE_FLY_DIR" > "$FAKE_FLY_DIR/then.machine-run"
+  ADE_COMPUTER_DOCKER="$BIN/docker" ADE_COMPUTER_TEST=1 python3 -I -c "$PGRP" "$L" upgrade web --yes > "$TMP/out" 2> "$TMP/err" < /dev/null & p=$!
+  i=0; until [ -e "$FAKE_FLY_DIR/reached" ] || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  knob_off then.machine-run; kill -s INT -- "-$p" 2> /dev/null; wait "$p"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+  [ "$RC" = 1 ] && kept && may_bill && printf '%s' "$ERR" | grep -q "$M1" || fail "when fly cannot say whose the Machine is, its id is not named: $RC $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_upgrade_stop_fails() { T=fly_upgrade_stop_fails; local f0="$FAILS" app A
+  old_web upsf; : > "$FAKE_FLY_DIR/stop_noop"
+  ac upgrade web --yes; [ "$RC" = 1 ] && may_bill && [ -z "$(calls | grep '^machine destroy')" ] || fail "a failed stop does not say the Machine may run: $RC $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# a record that cannot be written once the old Machine is gone still says the volume is kept and what finishes it
+fly_upgrade_record_unwritable() { T=fly_upgrade_record_unwritable; local f0="$FAILS" app A step d
+  for step in destroy exec; do
+    old_web "upro-$step"; d="$HOME/.config/ade/computers/web"
+    printf 'chmod 500 "%s"\n' "$d" > "$FAKE_FLY_DIR/then.machine-$step"
+    ac upgrade web --yes; chmod 700 "$d"; knob_off "then.machine-$step"
+    [ "$RC" = 1 ] && kept && no_rm_hint || fail "$step: $RC $ERR"
+    ac upgrade web --yes; [ "$RC" = 0 ] && [ "$(cat "$A/image")" = "$NEW" ] && [ -z "$(rec_of web upgrading)" ] || fail "$step: a second upgrade does not finish it: $RC $ERR"
+  done
+  [ "$FAILS" = "$f0" ] && pass; }
+
+fly_backup_account_switch() { T=fly_backup_account_switch; local f0="$FAILS" app A h="$TMP/bsw" p
+  old_web bksw
+  at_held yes "$h" backup web & p=$!
+  asked "$h" || fail "backup did not ask"
+  echo bob@example.invalid > "$FAKE_FLY_DIR/account"; : > "$h.go"; wait "$p"; RC=$?
+  [ "$RC" = 3 ] && [ -z "$(changed)" ] || fail "an account that changed at the question: $RC $(changed)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# a record that cannot be read is not replaced by an empty one
+fly_record_kept() { T=fly_record_kept; local f0="$FAILS" f="$TMP/rec"
+  printf 'app=a\nupgrading=b\n' > "$f"; chmod 000 "$f"
+  bash -c 'die() { exit "$1"; }; . "$1"; F="$2"; fly_rec() { echo "$F"; }; fly_drop web upgrading' _ "$R/lib/ade-computer-fly.sh" "$f" > /dev/null 2>&1
+  chmod 600 "$f"; [ "$(sed -n 1p "$f")" = app=a ] || fail "the record was replaced: $(cat "$f")"
   [ "$FAILS" = "$f0" ] && pass; }
 
 fly_backup() { T=fly_backup; local f0="$FAILS" app A w
@@ -892,5 +956,7 @@ fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_
 fly_rm_forget; fly_up_account_switch; fly_time_zone; fly_hostile; fly_docs
 fly_released_image; fly_build_option; docker_hangs_list; docker_hangs_fly_up
 fly_upgrade_keeps_home; fly_upgrade_asks; fly_upgrade_refuses; fly_upgrade_resume; fly_upgrade_rollback; fly_upgrade_interrupted
+fly_upgrade_old_machine_listed; fly_upgrade_interrupt_warns; fly_upgrade_stop_fails; fly_record_kept
+fly_upgrade_record_unwritable; fly_backup_account_switch
 fly_backup; fly_backup_daily; fly_rm_names_snapshots
 [ "$FAILS" = 0 ] && echo ok

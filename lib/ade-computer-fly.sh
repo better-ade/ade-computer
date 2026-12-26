@@ -70,7 +70,7 @@ fly_set() { local f="$(fly_rec "$1")"
     die 1 "cannot write $f"; }
 # fly_drop <name> <key>: the record no longer has it
 fly_drop() { local f; f="$(fly_rec "$1")"
-  ( umask 077; { grep -v "^$2=" "$f"; true; } > "$f.new" ) && mv -f "$f.new" "$f" && chmod 600 "$f" || die 1 "cannot write $f"; }
+  ( umask 077; { grep -v "^$2=" "$f"; [ $? -le 1 ]; } > "$f.new" ) && mv -f "$f.new" "$f" && chmod 600 "$f" || die 1 "cannot write $f"; }
 # fly_unfinished <name>: what every command says of a computer whose upgrade did not finish. rm is never named: its
 # home volume is what the upgrade kept
 fly_unfinished() { echo "an upgrade of $1 did not finish; its home volume is kept: ade-computer upgrade $1 finishes it"; }
@@ -177,10 +177,18 @@ fly_ask() { local a; printf '%s ' "$1" > /dev/tty; IFS= read -r a < /dev/tty || 
 fly_machine_ids() { local out; out="$("$FLY_CMD" machine list --app="$1" --quiet < /dev/null 2> /dev/null)" || return 1
   printf '%s\n' "$out" | tr -d ' \r' | LC_ALL=C grep -E "$FLY_RE_MACHINE"; return 0; }
 fly_volume_ids() { "$FLY_CMD" volumes list --app="$1" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"vol_[a-z0-9]{4,40}"' | tr -d '"' | sort -u; }
-# fly_state <name>: started|stopped|... as Fly says; half-made when Fly lists no Machine for a computer whose record
+# fly_state <name> [<id>]: started|stopped|... as Fly says of the record's Machine, or of <id> (destroyed when Fly no
+# longer lists <id>: a destroyed Machine may stay listed beside the new one, so the first one is not taken); half-made when Fly lists no Machine for a computer whose record
 # has none (a Machine the record missed is asked for, not trusted away); unknown when fly cannot say
-fly_state() { local app s; app="$(fly_get "$1" app)"
-  s="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null | LC_ALL=C grep -Eo '"state": *"[a-z_]{1,20}"' | head -1 | sed 's/.*"\([a-z_]*\)"$/\1/')"
+fly_state() { local app s json; app="$(fly_get "$1" app)"
+  json="$("$FLY_CMD" machine list --app="$app" --json < /dev/null 2> /dev/null)"
+  # each Machine's "id" comes before its "state"; an event's id is not 8 to 20 hex, so it does not take its place
+  s="$(printf '%s\n' "$json" | LC_ALL=C grep -Eo '"(id|state)": *"[^"]{1,40}"' |
+    LC_ALL=C awk -F'"' -v want="${2:-$(fly_get "$1" machine)}" -v asked="${2:-}" '
+      $2 == "id" && $4 ~ /^[0-9a-f]+$/ && length($4) >= 8 && length($4) <= 20 { cur = $4 }
+      $2 == "state" && $4 ~ /^[a-z_]+$/ { if (first == "") first = $4; if (cur == want) { mine = $4; exit } }
+      END { if (mine != "") print mine; else if (asked == "") print first }')"
+  [ -n "$s" ] || [ -z "${2:-}" ] || case "$json" in "["*) s=destroyed ;; esac
   fly_made "$1" machine || { local ids; [ -n "$s" ] && ids="$(fly_machine_ids "$app")" && [ -n "$ids" ] && fly_owned "$1" "$app" "$ids" ||
     { echo half-made; return; }; }
   echo "${s:-unknown}"; }
@@ -217,7 +225,7 @@ fly_wait_healthy() { local i=0 s
 fly_machine_stop() { local app id i=0 s; app="$(fly_get "$1" app)"; id="${2:-$(fly_get "$1" machine)}"
   [ -n "$id" ] || return 0
   "$FLY_CMD" machine stop --app="$app" --timeout=20 -- "$id" < /dev/null > /dev/null 2>&1
-  while [ "$i" -lt 12 ]; do s="$(fly_state "$1")"
+  while [ "$i" -lt 12 ]; do s="$(fly_state "$1" "$id")"
     case "$s" in stopped|suspended|destroyed) return 0 ;; esac
     sleep "$FLY_POLL"; i=$((i + 1)); done
   return 1; }
@@ -404,14 +412,20 @@ fly_upgrade_failed() { local app; app="$(fly_get "$1" app)"; fly_stopping "$1"
   [ -z "${3:-}" ] || fly_bg fly_machine_stop "$1" "$3" ||
     die 1 "$2. fly could not stop the Machine $3, which may still be running and billed (fly machine stop --app=$app $3). $(fly_unfinished "$1")"
   die 1 "$2. $(fly_unfinished "$1"); $(fly_way_back "$1")"; }
-# fly_upgrade_interrupted <name>: Ctrl-C, TERM or HUP during an upgrade: whatever Machine Fly lists now is stopped
-# (the record's may be the destroyed one, or the new one may not be recorded yet)
-fly_upgrade_interrupted() { local app t id; fly_stopping "$1"; app="$(fly_get "$1" app)"
+# fly_upgrade_interrupted <name>: Ctrl-C, TERM or HUP during an upgrade: every Machine Fly lists now is stopped (the
+# record's may be the destroyed one, or the new one may not be recorded yet). It always says one may still be billed:
+# fly may have accepted a launch that is not listed yet
+fly_upgrade_interrupted() { local app t ids i left="" may; fly_stopping "$1"; app="$(fly_get "$1" app)"
+  may="A Machine may still be running and billed, also one that appears after this: fly machine list --app=$app shows it, ade-computer stop $1 stops it"
   t="$(mktemp "${TMPDIR:-/tmp}/ade-computer-fly-XXXXXX")" && fly_bg fly_machine_ids "$app" > "$t" || { [ -z "$t" ] || rm -f -- "$t"
-    die 1 "upgrade was interrupted; fly could not list $app's Machines, one of which may be running and billed (fly machine list --app=$app). $(fly_unfinished "$1")"; }
-  id="$(head -1 "$t")"; rm -f -- "$t"
-  [ -z "$id" ] || fly_owned "$1" "$app" "$id" || id=""
-  fly_upgrade_failed "$1" "upgrade was interrupted" "$id"; }
+    die 1 "upgrade was interrupted; fly could not list $app's Machines. $may. $(fly_unfinished "$1")"; }
+  ids="$(cat "$t")"; rm -f -- "$t"
+  if [ -n "$ids" ]; then
+    if fly_owned "$1" "$app" "$ids"; then
+      for i in $ids; do fly_bg fly_machine_stop "$1" "$i" || left="$left $i"; done
+    else may="fly could not confirm that the Machines of $app are $1's (${ids//$'\n'/ }), so none was stopped. $may"; fi; fi
+  [ -z "$left" ] || may="fly could not stop the Machine$left. $may"
+  fly_upgrade_failed "$1" "upgrade was interrupted. $may"; }
 # fly_upgrade <name> [--image REF] [--yes]
 fly_upgrade() { local n="$1" yes=0 img="" app vol old now id i rc region gb; shift
   while [ $# -gt 0 ]; do case "$1" in
@@ -445,19 +459,21 @@ fly_upgrade() { local n="$1" yes=0 img="" app vol old now id i rc region gb; shi
   # from here a failure leaves no Machine, or a new one: upgrading says so to every command until one is healthy
   fly_set "$n" upgrading "$img"; fly_guard "$n"
   for i in $FLY_IDS; do
-    fly_machine_stop "$n" "$i" || fly_upgrade_failed "$n" "fly could not stop the Machine $i, so it was not destroyed"
+    fly_machine_stop "$n" "$i" ||
+      fly_upgrade_failed "$n" "fly could not stop the Machine $i, so it was not destroyed; it may still be running and billed (ade-computer stop $n, or fly machine stop --app=$app $i)"
     fly_destroy 'machine not found|has already been destroyed' machine destroy --app="$app" --force -- "$i" ||
       fly_upgrade_failed "$n" "fly could not destroy the Machine $i"
   done
-  fly_unmark "$n" machine
+  ( fly_unmark "$n" machine ) || fly_upgrade_failed "$n" "cannot write $(fly_rec "$n") (the old Machine is destroyed)"
   say "making the new Machine; Fly downloads $img first (the first time takes a while)"
   fly_machine_run "$n" "$img" "$vol" 0; rc=$?
-  id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | head -1)"; i=$((i + 1)); done
+  id=""; i=0; while [ -z "$id" ] && [ "$i" -lt 5 ]; do [ "$i" = 0 ] || sleep "$FLY_POLL"; id="$(fly_machine_ids "$app" | grep -vxF "$(printf '%s\n' $FLY_IDS)" | head -1)"; i=$((i + 1)); done
   [ -n "$id" ] || fly_upgrade_failed "$n" "fly could not make the new Machine (if Fly made one after all, it may be running and billed: fly machine list --app=$app)"
   ( fly_set "$n" machine "$id" && fly_mark "$n" machine ) || fly_upgrade_failed "$n" "cannot record the Machine $id in $(fly_rec "$n")" "$id"
   [ "$rc" = 0 ] || fly_upgrade_failed "$n" "fly machine run failed after making the Machine $id" "$id"
   fly_no_public "$n"; fly_wait_healthy "$n"; fly_unguard
-  fly_set "$n" image "$img"; fly_drop "$n" upgrading
+  ( fly_set "$n" image "$img" && fly_drop "$n" upgrading ) ||
+    fly_upgrade_failed "$n" "the new Machine runs $img, but that cannot be written to $(fly_rec "$n")" "$id"
   say "$n is up on Fly.io again with $img; ade-computer open $n opens its desktop"; }
 
 # --- backup: snapshots of the home volume, only when asked -----------------------------------------------------------

@@ -490,7 +490,7 @@ docs_self_host() { T=docs_self_host; local f0="$FAILS" d=docs/self-host.md t w p
   grep -qF '](docs/self-host.md)' README.md || fail "the README does not link $d"
   t="$(tr '\n' ' ' < "$d" | tr -s ' ')"
   for w in 'Docker' 'Fly.io' 'Ubuntu 24.04' 'install.sh' 'first 8 characters' 'ade-computer upgrade ' 'ade-computer backup ' '--daily' \
-      '--snapshot-id' 'not tried' 'ade-computer rm ' 'sign-ins' 'newer home'; do
+      '--snapshot-id' '--scheduled-snapshots=false' 'not tried' 'ade-computer rm ' 'sign-ins' 'newer home'; do
     printf '%s' "$t" | grep -qF -- "$w" || fail "$d does not say '$w'"; done
   p="$(awk '$2 == "snapshot_gb_month" { print $3 }' lib/fly-prices.txt)"; free="$(awk '$2 == "snapshot_free_gb" { print $3 }' lib/fly-prices.txt)"
   [ -n "$p" ] && printf '%s' "$t" | grep -qF "\$$p/GB/month" && printf '%s' "$t" | grep -qF "first $free GB free" || fail "$d's snapshot price is not lib/fly-prices.txt's"
