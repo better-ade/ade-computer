@@ -283,3 +283,7 @@ desktop).
   the text, nor any key the agent gave.
 - **Not a wall:** an app can start another program, a key can be a desktop shortcut, a yes to a wrong click is still a
   click; the container stays the wall. Which sessions get the tool, and the prompts, are the hub's (V8).
+- **Upgrade and backup (PC29):** driver verbs `fly_upgrade` and `fly_backup`. The record has two more keys: `image`
+  (written by `up` and `upgrade`; not by `--build`) and `upgrading` (the target image, set before the Machine is
+  destroyed, removed once the new one is healthy). While `upgrading` is set, `list` says `upgrading`, `up`, `open` and
+  `shell` refuse, and no message suggests `rm`; `upgrade` finishes it. Snapshots are off unless `backup` turns them on.
