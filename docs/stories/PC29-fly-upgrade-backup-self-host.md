@@ -175,4 +175,11 @@ org and region, changing CPU, memory or volume size.
 ## G1 result (2026-12-26): PASS
 `up g1check --on fly --yes` from `8b31fde`, region iad, image `ghcr.io/better-ade/computer:0.1.13`: up in 2m8s, no
 address (`fly ips list` `[]`), `shell` `whoami` `ade`, the desktop reached through `open` (VNC password accepted),
-`stop`, `rm`. Afterwards the app and volume were gone at Fly. G2 (live `upgrade` and `backup`) is not run.
+`stop`, `rm`. Afterwards the app and volume were gone at Fly.
+
+## G2 result (2026-12-26): PASS
+On `6874ae7`: `up` (0.1.12), `backup`, `upgrade` to 0.1.13 and back to 0.1.12, restore by hand from a snapshot,
+`backup --daily` and `--no-daily`, `rm`. The home was kept across both upgrades and the restore returned the files as
+they were before the backup. The restore was followed with `upgrade <name>`, which also moved the image to 0.1.13; the
+guide now says to pass `--image`. Afterwards the app and volumes were gone at Fly; snapshots age out with their
+retention.

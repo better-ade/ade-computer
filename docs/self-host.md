@@ -71,8 +71,10 @@ fly volumes create ade_home --app=<app> --region=<region> --snapshot-id <snapsho
 ```
 
 Then set `volume=` in `~/.config/ade/computers/<name>/fly` to the new volume's id and run
-`ade-computer upgrade <name>`. The old volume stays, and costs money, until you delete it or `rm` the computer.
-**This is not tried** against a real account yet.
+`ade-computer upgrade <name> --image <current image>`, with the image from the `image=` line of the same file (if it
+has none, the one `fly machine list --app=<app>` shows). Restoring must not change the image, and without `--image`
+`upgrade` moves the computer to the launcher's released one. The old volume stays, and costs money, until you delete it
+or `rm` the computer.
 
 ## Delete everything
 
