@@ -6,7 +6,8 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 TESTS="image_tools install_script_alone image_desktop_needs_password image_health image_start_twice image_user_and_home image_desktop_apps image_no_secret
   image_has_gemini image_ade_current no_keys_in_image image_browser_default image_schedules
-  image_open_only image_agents_browser image_launchers_move image_claude_first_start"
+  image_open_only image_browser_extension image_switches_off image_agents_browser image_launchers_move
+  image_claude_first_start"
 if [ "${ADE_COMPUTER_IMAGE_TESTS:-}" != 1 ]; then
   for t in $TESTS; do echo "skip $t (ADE_COMPUTER_IMAGE_TESTS=1 runs it)"; done; echo ok; exit 0; fi
 command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 || { echo "FAIL docker is not running"; exit 1; }
@@ -631,6 +632,68 @@ image_open_only() { T=image_open_only; local f0="$FAILS" out
   [ "$(printf '%s\n' "$out" | grep -c '^notice ')" -ge 9 ] || fail "third-party.txt names fewer than 9 files: $(printf '%s\n' "$out" | grep '^notice ' | tr '\n' ';')"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# image_browser_extension: a stub native host notes the origin Chromium starts it with, which says that the extension
+# runs and under which id. The desktop's browser starts it. The agents' Playwright does not, though the stub is put where
+# every profile looks; the last run, the same browser and place with the flag given by hand, shows the stub would tell
+image_browser_extension() { T=image_browser_extension; local f0="$FAILS" out c id=mmhmbhbnfikpmdokbgodjaifppfhaneg
+  out="$(docker run --rm --network none --user 0 --entrypoint /bin/bash "$IMG" -c '
+    d=/opt/ade-browser-extension; sys=/etc/chromium/native-messaging-hosts
+    echo "version $(python3 -c "import json; print(json.load(open(\"$d/manifest.json\"))[\"version\"])")"
+    [ -z "$(find "$d" \( ! -user root -o -perm /022 \) -print)" ] && echo "root only"
+    [ -s /usr/local/share/ade-computer/licenses/ade-browser-extension/LICENSE ] && echo licence
+    [ ! -e "$sys" ] && echo "no system host"
+    printf "#!/bin/sh\necho \"\$1\" >> /tmp/origin\nexec cat > /dev/null\n" > /tmp/host; chmod 755 /tmp/host
+    m="{\"name\":\"dev.ade.browser\",\"description\":\"t\",\"path\":\"/tmp/host\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://$1/\"]}"
+    seen() { i=0; until [ -s /tmp/origin ] || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 1; done; echo "$2 $(sort -u /tmp/origin 2> /dev/null)"; rm -f /tmp/origin; }
+    as() { runuser -u ade -- env HOME=/home/ade DISPLAY=:9 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright "$@"; }
+    Xvfb :9 > /dev/null 2>&1 & sleep 2
+    h=/home/ade/.config/chromium/NativeMessagingHosts; as mkdir -p "$h"; echo "$m" > "$h/dev.ade.browser.json"
+    as chromium about:blank > /dev/null 2>&1 & seen x desktop; pkill -u ade -f /opt/chromium/chrome; sleep 2
+    rm "$h/dev.ade.browser.json"; mkdir -p "$sys"; echo "$m" > "$sys/dev.ade.browser.json"
+    cd /tmp && as timeout 120 python3 -c "$2" about:blank --browser=chromium 2>&1 | grep "^browser_navigate ok"; seen x agents
+    as /opt/chromium/chrome --no-sandbox --user-data-dir=/tmp/p --load-extension="$d" about:blank > /dev/null 2>&1 & seen x control
+    ' _ "$id" "$(cat tests/mcp_client.py)" 2>&1)"
+  for c in "version $(pin ADE_BROWSER_EXTENSION_VERSION)" "root only" licence "no system host" "desktop chrome-extension://$id/" "agents " "control chrome-extension://$id/"; do
+    printf '%s\n' "$out" | grep -qxF "$c" || fail "not so: '$c': $(printf '%s\n' "$out" | tail -8 | cut -c1-300)"; done
+  printf '%s\n' "$out" | grep -q '^browser_navigate ok' || fail "the agents' browser did not run, so its lack of the extension says nothing"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# image_switches_off: a stub host says that one folder waits and asks for automation (auto_tabs) every second. In a new
+# profile the real popup shows both switches off, nothing is stored or shared, and every auto_ command is refused. That
+# refusal is for the tab that is not shared; the one for automation being off comes after a share, and the extension's own
+# tests have it
+image_switches_off() { T=image_switches_off; local f0="$FAILS" out c id=mmhmbhbnfikpmdokbgodjaifppfhaneg
+  cat > "$TMP/host" <<'P'
+#!/usr/bin/python3
+import json, struct, sys, threading, time
+out, log = sys.stdout.buffer, open("/tmp/replies", "a", buffering=1)
+def send(m):
+    b = json.dumps(m).encode(); out.write(struct.pack("=I", len(b)) + b); out.flush()
+def ask():
+    for i in range(1, 60):
+        time.sleep(1); send({"id": i, "folder": "projects/a", "hub": "0123456789ab", "cmd": "auto_tabs", "args": {"action": "list"}})
+send({"type": "waiting", "entries": [{"folder": "projects/a", "hub": "0123456789ab", "hubName": "hub-one", "code": "K7Q2"}]})
+threading.Thread(target=ask, daemon=True).start()
+while True:
+    h = sys.stdin.buffer.read(4)
+    if len(h) < 4: break
+    m = json.loads(sys.stdin.buffer.read(struct.unpack("=I", h)[0]))
+    if "id" in m: log.write("auto_tabs ok=%s %s\n" % (m.get("ok"), m.get("error")))
+P
+  chmod 755 "$TMP/host"
+  out="$(docker run --rm --network none --user 0 -v "$TMP/host:/tmp/host:ro" -v "$PWD/tests/extension_popup.mjs:/tmp/popup.mjs:ro" --entrypoint /bin/bash "$IMG" -c '
+    sys=/etc/chromium/native-messaging-hosts; mkdir -p "$sys"
+    echo "{\"name\":\"dev.ade.browser\",\"description\":\"t\",\"path\":\"/tmp/host\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://$1/\"]}" > "$sys/dev.ade.browser.json"
+    Xvfb :9 > /dev/null 2>&1 & sleep 2
+    runuser -u ade -- env HOME=/home/ade DISPLAY=:9 /opt/chromium/chrome --no-sandbox --user-data-dir=/tmp/p --remote-debugging-port=9333 --load-extension=/opt/ade-browser-extension about:blank > /dev/null 2>&1 &
+    i=0; until [ -s /tmp/replies ] || [ "$i" -ge 40 ]; do i=$((i + 1)); sleep 1; done
+    timeout 60 node /tmp/popup.mjs 9333 "$1"; sort -u /tmp/replies' _ "$id" 2>&1)"
+  for c in "folder projects/a" "switches any-site=false automation=false sites=0 shared=false" "stored {}" "auto_tabs ok=False no tab is shared"; do
+    printf '%s\n' "$out" | grep -qxF "$c" || fail "not so: '$c': $(printf '%s\n' "$out" | tail -8 | cut -c1-300)"; done
+  printf '%s\n' "$out" | grep -q '^popup .*Turn on automation mode for projects/a' || fail "the popup does not offer automation as off"
+  printf '%s\n' "$out" | grep -q 'ok=True' && fail "an auto_ command ran with nothing switched on"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 # PC18: the agents' browser is that same Chromium: the pinned Playwright MCP drives a page with it, and ade shot url
 # photographs one, with no network and nothing configured
 image_agents_browser() { T=image_agents_browser; local f0="$FAILS" out c
@@ -699,5 +762,5 @@ image_claude_first_start() { T=image_claude_first_start; local f0="$FAILS" d="ad
 
 image_tools; install_script_alone; image_desktop_needs_password; image_health; image_start_twice; image_user_and_home; image_desktop_apps; image_no_secret
 image_has_gemini; image_ade_current; no_keys_in_image; image_browser_default; image_schedules
-image_open_only; image_agents_browser; image_launchers_move; image_claude_first_start
+image_open_only; image_browser_extension; image_switches_off; image_agents_browser; image_launchers_move; image_claude_first_start
 [ "$FAILS" = 0 ] && echo ok

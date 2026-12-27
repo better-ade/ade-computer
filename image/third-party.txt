@@ -39,6 +39,9 @@ Chromium (CHROMIUM_VERSION)             BSD-3-Clause (below), and its parts' own
                                         the build is ungoogled-chromium's, without Google's services
                                         https://github.com/ungoogled-software/ungoogled-chromium-portablelinux
                                         https://source.chromium.org
+ADE Browser (ADE_BROWSER_EXTENSION_VERSION)
+                                        MIT; /usr/local/share/ade-computer/licenses/ade-browser-extension/LICENSE
+                                        https://github.com/better-ade/ade-browser-extension
 
 Not in the image: Claude Code (CLAUDE_VERSION). It is Anthropic's, under Anthropic's own terms, and not open source. A new
 computer downloads it from Anthropic when it first starts; using it is between you and Anthropic:

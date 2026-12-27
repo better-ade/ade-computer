@@ -211,6 +211,20 @@ install_claude() { local t="$1"
     ln -sfn "/opt/claude/claude-${CLAUDE_VERSION}" /usr/local/bin/claude
     done_ "claude-$CLAUDE_VERSION"; fi
 }
+# install_browser_extension <tmp>: the ADE Browser extension at its pin, root's and read-only, in a folder of its own that
+# only the chromium wrapper names. Never a policy or /usr/share/chromium/extensions: the agents' Playwright reads those too
+install_browser_extension() { local t="$1" d=/opt/ade-browser-extension
+  have "ade-browser-extension-$ADE_BROWSER_EXTENSION_COMMIT" && return 0
+  fetch "https://github.com/better-ade/ade-browser-extension/archive/${ADE_BROWSER_EXTENSION_COMMIT}.tar.gz" "$t/ade-browser-extension.tar.gz" "$ADE_BROWSER_EXTENSION_SHA256"
+  rm -rf "$t/abe" "$d"; install -d "$t/abe"; tar -xzf "$t/ade-browser-extension.tar.gz" -C "$t/abe" --strip-components=1 --no-same-owner
+  python3 -c 'import json, sys
+m = json.load(open(sys.argv[1])); sys.exit(not (m["version"] == sys.argv[2] and m.get("key")))' "$t/abe/extension/manifest.json" "$ADE_BROWSER_EXTENSION_VERSION" ||
+    die "the ADE Browser extension is not version $ADE_BROWSER_EXTENSION_VERSION with its key"
+  rm -rf "$t/abe/extension/test" "$t/abe/extension/store"
+  install -D -m 644 "$t/abe/LICENSE" "$LICENSES/ade-browser-extension/LICENSE"
+  mv "$t/abe/extension" "$d"; chown -R root:root "$d"; chmod -R u=rwX,go=rX "$d"
+  done_ "ade-browser-extension-$ADE_BROWSER_EXTENSION_COMMIT"
+}
 # install_chromium <tmp>: the one browser, the desktop's and the agents'. It sits in /opt/chromium; the folder the Playwright
 # MCP looks in (its own revision's name) points there, so the MCP and `ade shot` find it with nothing to configure
 install_chromium() { local t="$1" d=/opt/chromium b=/opt/ms-playwright key full shell f
@@ -234,6 +248,7 @@ print(r["chromium"], r["chromium-headless-shell"])' "$(npm root -g)/@playwright/
     for f in "$b/chromium-$full" "$b/chromium_headless_shell-$shell"; do touch "$f/INSTALLATION_COMPLETE" "$f/DEPENDENCIES_VALIDATED"; done
     chmod -R a+rX "$b"; done_ "$key"; fi
   [ "$IMAGE" = 1 ] || return 0
+  install_browser_extension "$t"
   install -m 755 "$here/chromium.sh" /usr/local/bin/chromium
   install -d -m 755 /etc/chromium/policies/managed
   printf '%s\n' '{' '  "MetricsReportingEnabled": false,' '  "DefaultBrowserSettingEnabled": false' '}' \

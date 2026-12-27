@@ -239,6 +239,63 @@ image_has_gemini() { T=image_has_gemini; local f0="$FAILS" bad block pk ck xk lk
     fail "gemini on PATH is not the tarball's own bin (bundle/gemini.js)"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# the ADE Browser extension: pinned to a commit and a sha256, loaded by the wrapper only (never by a policy, an external
+# extensions folder or a system-wide native host, which the agents' Playwright reads too)
+browser_extension_pinned() { T=browser_extension_pinned; local f0="$FAILS" m
+  pin ADE_BROWSER_EXTENSION_COMMIT | grep -Eqx '[0-9a-f]{40}' || fail "the extension is not pinned to a commit"
+  m="$(sed -n '/^install_browser_extension() {/,/^}/p' "$I")"
+  printf '%s\n' "$m" | grep -q 'fetch "https://github.com/better-ade/ade-browser-extension/archive/${ADE_BROWSER_EXTENSION_COMMIT}.tar.gz".*"$ADE_BROWSER_EXTENSION_SHA256"' || fail "the extension is not fetched at its pin and checked"
+  printf '%s\n' "$m" | grep -qF 'm["version"] == sys.argv[2] and m.get("key")' && printf '%s\n' "$m" | grep -q 'die "the ADE Browser extension is not version' || fail "a wrong version or a missing key does not stop the build"
+  grep -rnE 'ExtensionInstallForcelist|ExtensionSettings|/etc/chromium/native-messaging-hosts|HUB_BROWSER_AUTO' image && fail "the image forces the extension, its host or automation on every profile"
+  [ "$FAILS" = "$f0" ] && pass; }
+
+# wrap <home> [arg...]: the wrapper with a stub browser, extension folder and unshare; prints the browser's arguments
+wrap() { local h="$1"; shift; mkdir -p "$h"
+  env -u XDG_CONFIG_HOME HOME="$h" PATH="$W/bin:$PATH" bash "$W/chromium.sh" "$@"; }
+# a_hub <home> <name>: a hub recorded in that home, whose bin/browser notes how it was run and, as ade-brain's does,
+# writes its manifest for every browser that has a folder, over whatever is there
+a_hub() { local d="$W/hubs/$2"; mkdir -p "$d/bin" "$1/.agent-hub/$2"
+  cat > "$d/bin/browser" <<'B'
+#!/bin/sh
+echo "$PWD $*" >> "$HOME/ran"
+for b in google-chrome BraveSoftware/Brave-Browser chromium; do c="${XDG_CONFIG_HOME:-$HOME/.config}/$b"
+  [ ! -d "$c" ] || { mkdir -p "$c/NativeMessagingHosts"; echo "$PWD" > "$c/NativeMessagingHosts/dev.ade.browser.json"; }; done
+B
+  cp "$d/bin/browser" "$d/bin/browser-host"
+  chmod 755 "$d"/bin/*; echo "$d" > "$1/.agent-hub/$2/hub-path"; }
+wrapper_stubs() { W="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$W/bin" "$W/x"; echo '{}' > "$W/x/manifest.json"
+  printf '#!/bin/sh\necho "$*"\n' > "$W/chrome"; printf '#!/bin/sh\nexit 0\n' > "$W/bin/unshare"
+  printf '#!/bin/sh\n[ "$1 $2 $3" = "-k 2 10" ] || exit 9\nshift 3; exec "$@"\n' > "$W/bin/timeout"; chmod 755 "$W/chrome" "$W"/bin/*
+  sed "s|^c=/opt/chromium/chrome|c=$W/chrome|; s|^x=/opt/ade-browser-extension|x=$W/x|" image/chromium.sh > "$W/chromium.sh"; }
+
+wrapper_loads_extension() { T=wrapper_loads_extension; local f0="$FAILS" W a
+  wrapper_stubs
+  [ "$(wrap "$W/h" https://a.test)" = "--password-store=basic --load-extension=$W/x https://a.test" ] || fail "the desktop's browser does not load the extension"
+  for a in --headless --headless=new --user-data-dir=/q --remote-debugging-port=1 --remote-debugging-pipe --load-extension=/y --disable-extensions --version -headless -user-data-dir=/q -remote-debugging-port=1; do
+    [ "$(wrap "$W/h" "$a")" = "--password-store=basic $a" ] || fail "the extension is loaded with $a"; done
+  [ "$(CHROME_USER_DATA_DIR=/q wrap "$W/h")" = "--password-store=basic" ] || fail "the extension is loaded in the profile of CHROME_USER_DATA_DIR"
+  mkdir -p "$W/off/.config/ade-computer"; : > "$W/off/.config/ade-computer/no-browser-extension"; a_hub "$W/off" one
+  [ "$(wrap "$W/off")" = "--password-store=basic" ] && [ ! -e "$W/off/ran" ] || fail "the off file does not turn it off"
+  rm "$W/x/manifest.json"; [ "$(wrap "$W/h")" = "--password-store=basic" ] || fail "the flag is given with no extension there"
+  rm -rf "$W"; [ "$FAILS" = "$f0" ] && pass; }
+
+wrapper_registers_one_hub() { T=wrapper_registers_one_hub; local f0="$FAILS" W m n=NativeMessagingHosts/dev.ade.browser.json
+  wrapper_stubs
+  a_hub "$W/one" a; wrap "$W/one" > /dev/null
+  [ "$(cat "$W/one/ran" 2> /dev/null)" = "$W/hubs/a extension install --chromium" ] || fail "the one hub's host is not registered"
+  [ "$(cat "$W/one/.config/chromium/$n" 2> /dev/null)" = "$W/hubs/a" ] || fail "Chromium does not get the hub's manifest"
+  a_hub "$W/same" a; mkdir -p "$W/same/.agent-hub/old"; cp "$W/same/.agent-hub/a/hub-path" "$W/same/.agent-hub/old/"
+  wrap "$W/same" > /dev/null; [ -e "$W/same/.config/chromium/$n" ] || fail "one hub under two names is not registered"
+  a_hub "$W/brave" a; m="$W/brave/.config/BraveSoftware/Brave-Browser"; mkdir -p "${m}/NativeMessagingHosts" "$W/brave/.config/google-chrome"; echo mine > "$m/$n"
+  wrap "$W/brave" > /dev/null; [ "$(cat "$m/$n")" = mine ] && [ ! -e "$W/brave/.config/google-chrome/$n" ] && [ -e "$W/brave/.config/chromium/$n" ] || fail "another browser's registration is changed"
+  wrap "$W/none" > /dev/null; [ ! -e "$W/none/.config" ] || fail "something is written with no hub"
+  a_hub "$W/two" a; a_hub "$W/two" b; wrap "$W/two" > /dev/null; [ ! -e "$W/two/ran" ] || fail "a hub is chosen out of two"
+  a_hub "$W/kept" a; m="$W/kept/.config/chromium/NativeMessagingHosts"; mkdir -p "$m"; echo mine > "$m/dev.ade.browser.json"
+  wrap "$W/kept" > /dev/null; [ ! -e "$W/kept/ran" ] && [ "$(cat "$m/dev.ade.browser.json")" = mine ] || fail "a registered host is replaced"
+  a_hub "$W/bad" a; printf '#!/bin/sh\nexit 1\n' > "$W/hubs/a/bin/browser"
+  wrap "$W/bad" | grep -q -- --load-extension || fail "a failed registration stops the browser"
+  rm -rf "$W"; [ "$FAILS" = "$f0" ] && pass; }
+
 browser_on_desktop() { T=browser_on_desktop; local f0="$FAILS" part m k
   # PC18: one open Chromium is the desktop's browser and the agents'. The image-only end of install_apps (after its
   # `[ "$IMAGE" = 1 ] || return 0`) makes its menu entry (the start script copies it to the Desktop) and makes it where
@@ -500,4 +557,5 @@ docs_self_host() { T=docs_self_host; local f0="$FAILS" d=docs/self-host.md t w p
 static_pins; static_arch; static_ci; install_script_alone; pins_current; image_has_gemini; browser_on_desktop; terminal_every_arch; redis_tools_listed
 pdf_office_listed; many_engagements; languages_listed; static_open_only; static_release; static_third_party; quick_start; desktop_tool_listed
 not_ade_filter; static_dockerignore; docker_info_one_place; docs_fly_image; docs_self_host
+browser_extension_pinned; wrapper_loads_extension; wrapper_registers_one_hub
 [ "$FAILS" = 0 ] && echo ok
