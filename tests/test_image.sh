@@ -453,6 +453,18 @@ image_no_secret() { T=image_no_secret; local f0="$FAILS" x="ade-computer-test-sc
      python3 -c "$2" /tmp/gl.json > /tmp/out; rc=$?; cat /tmp/out
      [ "$rc" = 1 ] && grep -q " /usr/share/planted.txt:" /tmp/out && grep -q " /$f:" /tmp/out && ! grep -q "$t" /tmp/out' \
     _ "$conf" "$(cat tests/scan_filter.py)" > "$TMP/gl" 2>&1 || fail "the filesystem scan misses a planted token, or prints it: $(tail -5 "$TMP/gl" | cut -c1-200)"
+  # ADE Browser's public key is allowed in its manifest and nothing else is: a key planted in the same file, and the
+  # public key's own shape under another path, are both found
+  docker run --rm --name "ade-computer-test-scanext-$S" --user 0 --network none --entrypoint /bin/bash "$IMG" -c \
+    'printf "%s\n" "$1" > /tmp/gl.toml; m=/opt/ade-browser-extension/manifest.json; k="$(echo planted | sha256sum | cut -c1-40)"
+     scan() { gitleaks dir "$1" --config /tmp/gl.toml --no-banner --redact --log-level error --report-format json --report-path /tmp/gl.json > /dev/null 2>&1
+       python3 -c "$2" /tmp/gl.json; }
+     scan /opt/ade-browser-extension "$2" || { echo "the manifest as built is refused"; exit 1; }
+     mkdir /tmp/other && cp "$m" /tmp/other/ && scan /tmp/other "$2" > /tmp/out && { echo "the key is allowed in another file"; exit 1; }
+     sed -i "s/^{/{ \"api_key\": \"$k\",/" "$m" && grep -q "$k" "$m" || { echo "nothing planted"; exit 1; }
+     scan /opt/ade-browser-extension "$2" > /tmp/out && { echo "a planted key is allowed"; exit 1; }
+     cat /tmp/out; grep -q " $m:1$" /tmp/out && ! grep -q "$k" /tmp/out' \
+    _ "$conf" "$(cat tests/scan_filter.py)" > "$TMP/gl" 2>&1 || fail "the extension's manifest is not scanned as it should be: $(tail -5 "$TMP/gl" | cut -c1-200)"
   for d in home; do
     docker cp "$x:/$d" - 2> /dev/null | docker run -i --rm --entrypoint /bin/bash "$IMG" -c \
       'printf "%s\n" "$1" > /tmp/gl.toml; mkdir -p /tmp/s && tar -xf - -C /tmp/s 2> /dev/null

@@ -42,3 +42,11 @@ paths = ['''^/?opt/go-[0-9.]+/(?:src/(?:crypto|debug/buildinfo/testdata|internal
 description = "Java's own download: a setting's name in java.security"
 targetRules = ["generic-api-key"]
 paths = ['''^/?opt/java-[^/]+/conf/security/java\.security$''']
+
+[[allowlists]]
+description = "ADE Browser's manifest: its public key, which fixes the extension's id (a 2048-bit RSA public key's fixed start and end)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^/?opt/ade-browser-extension/manifest\.json$''']
+regexTarget = "secret"
+regexes = ['''^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A[A-Za-z0-9+/]{354}IDAQAB$''']
