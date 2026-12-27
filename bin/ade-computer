@@ -56,6 +56,7 @@
 # answering within ADE_COMPUTER_DOCKER_WAIT seconds (default 10); 4 no such computer. On Fly: 1 fly failed; 3 fly
 # missing or not signed in. The Docker calls are the drv_* functions below; the Fly calls are the fly_* functions of
 # lib/ade-computer-fly.sh.
+{ set +x; } 2> /dev/null # an exported SHELLOPTS=xtrace would print the desktop password in the trace
 set -u
 unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer

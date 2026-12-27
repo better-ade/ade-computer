@@ -951,6 +951,101 @@ fly_rm_names_snapshots() { T=fly_rm_names_snapshots; local f0="$FAILS" app A
   printf '%s' "$OUT" | grep -qF 'Snapshots taken of the volume may stay at Fly.io until their retention ends.' || fail "rm's question does not say snapshots may remain: $OUT"
   [ "$FAILS" = "$f0" ] && pass; }
 
+# --- a computer that may still be billed is never forgotten ---------------------------------------------------------
+# has_record <name> <app>: its record and the app are still there
+has_record() { [ -f "$HOME/.config/ade/computers/$1/fly" ] && [ -d "$FAKE_FLY_DIR/apps/$2" ]; }
+# rm deletes nothing unless Fly answers with the app's volumes: up may have missed one (a create that failed late)
+fly_rm_needs_the_volumes() { T=fly_rm_needs_the_volumes; local f0="$FAILS" app how
+  for how in fails empty garbage cut nolist; do
+    fresh "rmv-$how"; : > "$FAKE_FLY_DIR/fail_after.volumes-create"; up_fly web; rm -f "$FAKE_FLY_DIR/fail_after.volumes-create"; app="$(app_of web)"
+    [ "$RC" = 1 ] && [ -e "$FAKE_FLY_DIR/apps/$app/volume" ] && ! grep -q '^volume=' "$HOME/.config/ade/computers/web/fly" || fail "$how: the volume was not made unrecorded"
+    printf '%s' "$ERR" | grep -q 'volume.*costs money while it exists' || fail "$how: up does not say a volume may cost money: $ERR"
+    case "$how" in fails) echo 1 > "$FAKE_FLY_DIR/rc.volumes-list" ;; empty) : > "$FAKE_FLY_DIR/out.volumes-list" ;;
+      garbage) echo '<html>502</html>' > "$FAKE_FLY_DIR/out.volumes-list" ;; cut) printf '[\n  {\n    "id": "vol_f' > "$FAKE_FLY_DIR/out.volumes-list" ;;
+      nolist) echo '[{"error":"try again"}]' > "$FAKE_FLY_DIR/out.volumes-list" ;; esac
+    echo 1 > "$FAKE_FLY_DIR/rc.apps-destroy"; : > "$FAKE_FLY_DIR/out.apps-list"; : > "$FAKE_FLY_DIR/calls"; ac rm web --yes
+    [ "$RC" = 1 ] && has_record web "$app" && [ "$(ncalls destroy)" = 0 ] && printf '%s' "$ERR" | grep -q 'could not list.*volumes.*record is kept' ||
+      fail "$how: rm goes on without the volumes: $RC $OUT $ERR [$(calls | grep destroy)]"
+    rm -f "$FAKE_FLY_DIR"/rc.* "$FAKE_FLY_DIR"/out.*; ac rm web --yes
+    [ "$RC" = 0 ] && [ ! -e "$HOME/.config/ade/computers/web" ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] && calls | grep -q "^volumes destroy --app=$app" ||
+      fail "$how: the next rm does not delete the volume up missed: $RC $ERR"; done
+  # null is flyctl's word for no volumes, as [] is
+  fresh rmv-null; echo 1 > "$FAKE_FLY_DIR/rc.volumes-create"; up_fly web; echo null > "$FAKE_FLY_DIR/out.volumes-list"; ac rm web --yes
+  [ "$RC" = 0 ] && [ ! -e "$HOME/.config/ade/computers/web" ] || fail "rm stops at a computer with no volume (null): $RC $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+# apps destroy failed: only Fly saying it cannot find that app, to the account that just listed it, drops the record
+fly_rm_needs_proof() { T=fly_rm_needs_proof; local f0="$FAILS" app how
+  for how in empty garbage other status_fails status_other; do
+    fresh "rmp-$how"; up_fly web; app="$(app_of web)"; echo 1 > "$FAKE_FLY_DIR/rc.apps-destroy"
+    case "$how" in empty) : > "$FAKE_FLY_DIR/out.apps-list" ;; garbage) echo '<html>502</html>' > "$FAKE_FLY_DIR/out.apps-list" ;;
+      other) echo another-app > "$FAKE_FLY_DIR/out.apps-list" ;; status_fails) echo 1 > "$FAKE_FLY_DIR/rc.status---app=$app" ;;
+      status_other) echo 1 > "$FAKE_FLY_DIR/rc.status---app=$app"; echo 'Error: Could not find App "another-app"' > "$FAKE_FLY_DIR/err.status---app=$app" ;; esac
+    ac rm web --yes
+    [ "$RC" = 1 ] && has_record web "$app" && printf '%s' "$ERR" | grep -q 'record is kept' && ! printf '%s' "$OUT" | grep -q 'is removed' ||
+      fail "$how: rm forgets an app Fly did not say is gone: $RC $OUT $ERR"; done
+  # the app went although apps destroy failed (a late error): Fly says it cannot find it
+  fresh rmp-gone; up_fly web; : > "$FAKE_FLY_DIR/fail_after.apps-destroy"; ac rm web --yes
+  [ "$RC" = 0 ] && [ ! -e "$HOME/.config/ade/computers/web" ] || fail "an app Fly says is gone is not forgotten: $RC $ERR"
+  # the same words to another account prove nothing
+  fresh rmp-acct; up_fly web; app="$(app_of web)"; echo 1 > "$FAKE_FLY_DIR/fail_next.apps-destroy"
+  echo "echo bob@example.invalid > '$FAKE_FLY_DIR/account'" > "$FAKE_FLY_DIR/then.volumes-destroy"; ac rm web --yes
+  [ "$RC" = 1 ] && has_record web "$app" || fail "another account not seeing the app makes rm forget it: $RC $OUT $ERR"
+  [ "$FAILS" = "$f0" ] && pass; }
+# list: half-made only when Fly answered and lists no Machine
+fly_state_unknown() { T=fly_state_unknown; local f0="$FAILS" how want
+  fresh unk; echo 1 > "$FAKE_FLY_DIR/rc.machine-run"; up_fly half; rm -f "$FAKE_FLY_DIR/rc.machine-run"
+  for how in answered null fails empty garbage; do want=unknown; rm -f "$FAKE_FLY_DIR/rc.machine-list" "$FAKE_FLY_DIR/out.machine-list"
+    case "$how" in answered) want=half-made ;; null) want=half-made; echo null > "$FAKE_FLY_DIR/out.machine-list" ;; fails) echo 1 > "$FAKE_FLY_DIR/rc.machine-list" ;;
+      empty) : > "$FAKE_FLY_DIR/out.machine-list" ;; garbage) echo '<html>502</html>' > "$FAKE_FLY_DIR/out.machine-list" ;; esac
+    ac list; printf '%s\n' "$OUT" | grep -Eq "^half +$want +fly:$REG " || fail "$how: list does not say $want: $OUT"
+    [ "$want" = half-made ] || { ac up half --yes; [ "$RC" = 1 ] && ! printf '%s' "$ERR" | grep -q 'half made' || fail "$how: up says half made: $RC $ERR"; }; done
+  # a Machine Fly lists that is not this computer's: not "no Machine"
+  rm -f "$FAKE_FLY_DIR/out.machine-list"; echo abcdef0123456789 > "$FAKE_FLY_DIR/apps/$(app_of half)/machine"; echo started > "$FAKE_FLY_DIR/apps/$(app_of half)/state"
+  echo ade_computer=someone-else > "$FAKE_FLY_DIR/apps/$(app_of half)/meta"; ac list
+  printf '%s\n' "$OUT" | grep -Eq "^half +unknown +fly:$REG " || fail "another computer's Machine shows as: $OUT"
+  [ "$FAILS" = "$f0" ] && pass; }
+# Ctrl-C (INT to the process group) while fly makes the app, the volume or the Machine: up says what may cost money
+fly_up_interrupted_early() { T=fly_up_interrupted_early; local f0="$FAILS" step lp i app want
+  for step in apps-create volumes-create machine-run; do
+    fresh "early-$step"; echo 'sleep 5' > "$FAKE_FLY_DIR/then.$step"
+    ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_TEST=1 python3 -I -c "$PGRP" "$L" up cut --on fly --yes > "$TMP/early" 2>&1 < /dev/null & lp=$!
+    i=0; until grep -q "^$(echo "$step" | tr - ' ')" "$FAKE_FLY_DIR/calls" 2> /dev/null || [ "$i" -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 1; kill -s INT -- "-$lp"; wait "$lp"; RC=$?; app="$(app_of cut)"
+    case "$step" in apps-create) want='up was interrupted.*no volume or Machine was made.*ade-computer rm cut' ;;
+      volumes-create) want='up was interrupted.*volume.*costs money while it exists.*ade-computer rm cut' ;;
+      *) want='up was interrupted. Its Machine is stopped; the volume still costs money' ;; esac
+    [ "$RC" = 1 ] && has_record cut "$app" && grep -q "$want" "$TMP/early" || fail "$step: exit $RC, $(cat "$TMP/early")"
+    [ "$step" != machine-run ] || [ "$(cat "$FAKE_FLY_DIR/apps/$app/state")" = stopped ] || fail "the Machine is left running"
+    rm -f "$FAKE_FLY_DIR/then.$step"; ac rm cut --yes; [ "$RC" = 0 ] && [ ! -d "$FAKE_FLY_DIR/apps/$app" ] || fail "$step: rm does not remove what was made: $RC $ERR"; done
+  [ "$FAILS" = "$f0" ] && pass; }
+# what fly prints on standard error reaches the terminal line by line, with no control character, and its exit code counts
+fly_words_cleaned() { T=fly_words_cleaned; local f0="$FAILS" k app
+  # said <what>: ERR holds fly's two lines as text, and no control character but the line break
+  said() { printf '%s\n' "$ERR" | grep -q '^\]0;owned\[31mline one$' && printf '%s\n' "$ERR" | grep -q '^line two$' || fail "$1: fly's words are lost: $ERR"
+    [ "$(printf '%s' "$ERR" | tr -d '\n' | LC_ALL=C tr -dc '[:cntrl:]' | wc -c | tr -d ' ')" = 0 ] || fail "$1: control characters reach the terminal: $(printf '%s' "$ERR" | cat -v)"; }
+  bad() { printf '\033]0;owned\007\033[31mline one\r\nline two' > "$FAKE_FLY_DIR/err.$1"; }
+  for k in apps-create secrets-import volumes-create machine-run; do
+    fresh "words-$k"; bad "$k"; up_fly web; said "$k"; [ "$RC" = 0 ] || fail "$k: a call that worked fails up: $RC $ERR"
+    fresh "wordsf-$k"; bad "$k"; echo 7 > "$FAKE_FLY_DIR/rc.$k"; up_fly web; said "$k failing"; [ "$RC" = 1 ] || fail "$k: a failed call does not fail up: $RC"; done
+  fresh words-build; bad machine-run; up_fly web --build; said "machine run --build"
+  fresh words; up_fly web; app="$(app_of web)"
+  bad volumes-snapshots; ac backup web --yes; said "backup"; bad volumes-update; ac backup web --daily --yes; said "backup --daily"
+  bad "proxy---app=$app"; echo 1 > "$FAKE_FLY_DIR/rc.proxy---app=$app"; ac open web
+  [ "$RC" = 1 ] && printf '%s' "$ERR" | grep -q 'did not open: .*line one.*line two' && [ "$(printf '%s' "$ERR" | LC_ALL=C tr -dc '\033\007\r' | wc -c | tr -d ' ')" = 0 ] || fail "open: $RC $(printf '%s' "$ERR" | cat -v)"
+  ac stop web; bad machine-start; ac up web --yes; said "machine start"
+  bad machine-destroy; ac upgrade web --yes; said "machine destroy"
+  bad volumes-destroy; echo 1 > "$FAKE_FLY_DIR/rc.volumes-destroy"; ac rm web --yes; said "volumes destroy failing"; [ "$RC" = 1 ] || fail "a failed volumes destroy: $RC"
+  rm -f "$FAKE_FLY_DIR"/err.* "$FAKE_FLY_DIR"/rc.*; bad apps-destroy; ac rm web --yes; said "apps destroy"
+  [ "$FAILS" = "$f0" ] && pass; }
+# an exported SHELLOPTS=xtrace (set -x in a shell that exports it) traces nothing: the trace would show the password
+xtrace_off() { T=xtrace_off; local f0="$FAILS" pw
+  fresh xtr; env SHELLOPTS=xtrace ADE_COMPUTER_FLY_ORG=$ORG ADE_COMPUTER_FLY_REGION=$REG ADE_COMPUTER_TEST=1 "$L" up web --on fly --yes > "$TMP/x" 2>&1 < /dev/null; RC=$?
+  pw="$(cat "$HOME/.config/ade/computers/web/password")"
+  [ "$RC" = 0 ] && [ -n "$pw" ] || fail "up under xtrace: $RC"
+  ! grep -qF -- "$pw" "$TMP/x" || fail "the trace shows the desktop password"
+  ! grep -q '^+' "$TMP/x" || fail "the launcher is traced: $(grep -m 3 '^+' "$TMP/x" | cut -c1-200)"
+  [ "$FAILS" = "$f0" ] && pass; }
+
 fly_off_by_default; fly_preflight; fly_asks_before_spending; fly_no_public_address; fly_password_not_in_argv
 fly_open_and_shell; fly_list; fly_stop_rm_and_leftovers; fly_rm_resumes; fly_up_twice; fly_up_race; fly_rm_other_account
 fly_rm_forget; fly_up_account_switch; fly_time_zone; fly_hostile; fly_docs
@@ -959,4 +1054,5 @@ fly_upgrade_keeps_home; fly_upgrade_asks; fly_upgrade_refuses; fly_upgrade_resum
 fly_upgrade_old_machine_listed; fly_upgrade_interrupt_warns; fly_upgrade_stop_fails; fly_record_kept
 fly_upgrade_record_unwritable; fly_backup_account_switch
 fly_backup; fly_backup_daily; fly_rm_names_snapshots
+fly_rm_needs_the_volumes; fly_rm_needs_proof; fly_state_unknown; fly_up_interrupted_early; fly_words_cleaned; xtrace_off
 [ "$FAILS" = 0 ] && echo ok
