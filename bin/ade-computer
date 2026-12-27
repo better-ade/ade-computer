@@ -56,6 +56,7 @@
 # answering within ADE_COMPUTER_DOCKER_WAIT seconds (default 10); 4 no such computer. On Fly: 1 fly failed; 3 fly
 # missing or not signed in. The Docker calls are the drv_* functions below; the Fly calls are the fly_* functions of
 # lib/ade-computer-fly.sh.
+{ set +x; } 2> /dev/null # an exported SHELLOPTS=xtrace would print the desktop password in the trace
 set -u
 unset ADE_COMPUTER_PASSWORD
 PROG=ade-computer
@@ -77,7 +78,9 @@ say() { echo "$PROG: $*"; }
 die() { echo "$PROG: $2" >&2; exit "$1"; }
 usage() { awk 'NR < 3 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" >&2; exit 2; }
 # clean <text>: the text without control characters, for printing a label or a path
-clean() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
+# (the C1 controls, U+0080 to U+009F, too, as two bytes or as one alone; every other character of UTF-8 stays)
+CLEAN_RE=$'s/([\303-\337][\200-\277]|\302[\240-\277]|[\340-\357][\200-\277]{2}|[\360-\364][\200-\277]{3})|\302[\200-\237]|[\200-\237]/\\1/g'
+clean() { printf '%s' "$(printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]' | LC_ALL=C sed -E "$CLEAN_RE")"; }
 # how long Docker has to answer `docker info`, in seconds (ADE_COMPUTER_DOCKER_WAIT: 1 to 120; unset or empty: 10)
 DOCKER_WAIT="${ADE_COMPUTER_DOCKER_WAIT:-10}"
 case "$DOCKER_WAIT" in

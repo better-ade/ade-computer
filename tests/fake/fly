@@ -7,6 +7,7 @@
 # prints; default healthy), proxy_seconds (how long proxy listens; default until killed), fail_after.<cmd>-<sub>
 # (do it, then exit 1), stop_noop (machine stop succeeds and changes nothing),
 # exec_seconds (machine exec waits that long first), stop_seconds (machine stop waits that long first),
+# err.<cmd>-<sub> (printed on standard error first, whatever the call then does),
 # fail_next.<cmd>-<sub> (holds N: the next N such calls exit 1, nothing done), then.<cmd>-<sub> (a bash script run
 # after such a call), linger (a destroyed Machine stays listed, first, as destroyed, as the Machines API can return it). machine
 # stop and exec answer only for the id of the Machine there is. status --app=<app> fails with fly's "Could not find App" for an app it does not have. proxy --watch-stdin ends at the end of its standard input, as fly's does.
@@ -24,6 +25,7 @@ N="$(wc -l < "$F/calls" | tr -d ' ')"
 pwd >> "$F/cwds"
 key="${1:-}-${2:-}"
 case "$key" in proxy-*|ssh-*) ;; *) cat > "$F/stdin/$N" ;; esac
+[ ! -e "$F/err.$key" ] || cat "$F/err.$key" >&2
 [ ! -e "$F/rc.$key" ] || exit "$(cat "$F/rc.$key")"
 if [ -e "$F/fail_next.$key" ]; then k="$(cat "$F/fail_next.$key")"
   if [ "$k" -gt 0 ]; then echo $((k - 1)) > "$F/fail_next.$key"; exit 1; fi; fi

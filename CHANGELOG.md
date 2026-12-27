@@ -7,6 +7,14 @@
   yes. New guide: [Host it yourself](docs/self-host.md). `up` now records the image in the computer's record; an older
   launcher refuses a record with the new keys: update that launcher rather than removing what the record names. The home
   is not converted between versions.
+- Computers on Fly.io, safer removal: `rm` stops, with nothing deleted and the record kept, when Fly does not list the
+  app's volumes, and when the app's delete fails it drops the record only if Fly then says it cannot find that app (it
+  used to trust a list that lacked it, so a billed volume could be forgotten). `list` shows `unknown`, not `half-made`,
+  when Fly does not answer. An interrupt early in `up` says what may cost money. What `fly` prints on standard error
+  reaches the terminal without control characters (the C1 ones too). `stop` no longer says stopped when `fly machine
+  stop` failed and Fly's list is empty, cut or an error. `rm` keeps a record that another terminal made while it asked.
+  An interrupted first write no longer leaves a record that `up` and `rm` both refuse, and a refused record, a full
+  disk and an unclear answer from Fly each say what to do by hand. An exported `SHELLOPTS=xtrace` no longer prints the desktop password.
 
 ## 0.1.13
 
