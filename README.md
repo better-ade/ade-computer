@@ -356,7 +356,7 @@ organisation and keeps after the build; building is free on the day of the price
   account that made it (`account`, what `fly auth whoami` printed; only named in `rm`'s messages), sizes and ids,
   written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm` removes
   what was made. The record stays until Fly has deleted the app or says it cannot find it; `unknown` in `list` means
-  that Fly did not answer.
+  that Fly did not answer, or that its answer does not show this computer's Machine.
 - **If the launcher is lost:** in Fly's dashboard (fly.io/dashboard), open the organisation and delete each app named
   `ade-computer-...`; deleting an app deletes its Machine, volume, snapshots and secrets. From a terminal:
   `fly apps list`, then `fly apps destroy <app>`.
