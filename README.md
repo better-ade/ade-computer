@@ -3,7 +3,7 @@
 An isolated computer for ADE: a Docker image of an Ubuntu desktop with ADE and everything it needs already installed.
 One container is one computer. Run a project in it, watch its desktop in your browser, throw it away when you are done.
 
-Status: version `0.1.13`. The image (PC1), the launcher (PC2), task computers with saved images (PC3) and computers
+Status: version `0.1.14`. The image (PC1), the launcher (PC2), task computers with saved images (PC3) and computers
 on Fly.io (PC4) are built.
 See `docs/stories/`. Clone this repo (`git clone https://github.com/better-ade/ade-computer`) and run the commands below in it.
 
@@ -27,7 +27,7 @@ see "What a computer can reach" below.
 You need Docker. The image is public, for linux/amd64 and linux/arm64, so no sign-in:
 
 ```
-docker pull ghcr.io/better-ade/computer:0.1.13
+docker pull ghcr.io/better-ade/computer:0.1.14
 ```
 
 Start a computer with the launcher, from a clone of this repo. It makes the computer's password, starts it, and prints
@@ -44,7 +44,7 @@ mkdir -p ~/.config/ade/computers/try && chmod 700 ~/.config/ade/computers/try
 ( umask 077; head -c 12 /dev/urandom | base64 | tr -d '/+=' > ~/.config/ade/computers/try/password )
 docker run -d --name ade-computer-try -v ade-computer-try-home:/home/ade -p 127.0.0.1:6080:6080 \
   -v ~/.config/ade/computers/try/password:/run/ade-computer/password:ro \
-  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.13
+  -e ADE_COMPUTER_PASSWORD_FILE=/run/ade-computer/password ghcr.io/better-ade/computer:0.1.14
 ```
 
 Then open http://127.0.0.1:6080 and type the password from `~/.config/ade/computers/try/password`. On first start it
@@ -195,7 +195,7 @@ linux/amd64 and linux/arm64. Each is built and tested on a machine of its own ki
 published. It is public, so you need no sign-in:
 
 ```
-docker pull ghcr.io/better-ade/computer:0.1.13
+docker pull ghcr.io/better-ade/computer:0.1.14
 ```
 
 The same release is kept as a private copy at `ghcr.io/better-ade/ade-computer`.
@@ -363,7 +363,8 @@ organisation and keeps after the build; building is free on the day of the price
 - **Where it is recorded:** `~/.config/ade/computers/<name>/fly` (0600): the app, organisation, region, the Fly
   account that made it (`account`, what `fly auth whoami` printed; only named in `rm`'s messages), sizes and ids,
   written before anything is made, so a computer half made by a failed `up` is listed (`half-made`) and `rm` removes
-  what was made.
+  what was made. The record stays until Fly has deleted the app or says it cannot find it; `unknown` in `list` means
+  that Fly did not answer, or that its answer does not show this computer's Machine.
 - **If the launcher is lost:** in Fly's dashboard (fly.io/dashboard), open the organisation and delete each app named
   `ade-computer-...`; deleting an app deletes its Machine, volume, snapshots and secrets. From a terminal:
   `fly apps list`, then `fly apps destroy <app>`.

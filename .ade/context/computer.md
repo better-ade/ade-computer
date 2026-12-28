@@ -200,6 +200,18 @@ desktop).
   each command; a line that is not one of these, a key twice, or an app that is not `ade-computer-<this name>-<hex>`
   stops it before `fly` runs (`list` skips that computer with a line and exits 1). `rm` also requires every Machine of
   the app to carry `ade_computer=<name>` in its metadata. No token, no password.
+- **No answer is not "none":** `half-made` needs a good answer from Fly that lists no Machine; a failed, empty or cut
+  answer is `unknown`, and so is a Machine that names another computer. `rm` deletes nothing until Fly lists the app's
+  volumes (`up` may have missed one), and when the app's delete fails it drops the record only if Fly then says it
+  cannot find that app, to the same account that listed its Machines in that run; it then says that Fly no longer
+  shows the app, not that it was removed. A list that lacks the app proves nothing. Every list is read from `--json`
+  by `fly_entries`: whole, each entry with an id of its own, or it is no answer. `stop` takes a Machine that is not
+  listed as gone only if `machine stop` worked or said that it is not found.
+- **rm removes only the record it asked about:** it reads the record's app again after the yes and before it removes
+  the folder (`fly_still`, `fly_forget`); a record that another terminal made meanwhile is kept, exit 1. The first
+  record is written whole (`fly_first`), so none is left without its app.
+- **Fly's words** on standard error (and the tunnel's log) pass through the launcher's `clean`, line by line
+  (`fly_run`); fly's exit status is kept. New fly calls whose errors a person sees go through it.
 - **up again:** on a stopped Fly computer, `up` shows the running price and asks (or `--yes`).
 - **list:** a Fly computer's row is `NAME STATE fly:<region> - - -` (STATE as Fly says: `started`, `stopped`, ...).
 - **open:** `fly proxy --bind-addr=127.0.0.1 --quiet --watch-stdin -- <port>:6080`, the first free port from 6180 to
