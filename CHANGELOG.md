@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.14
 
 - Computers on Fly.io (PC29): `upgrade <name>` replaces the Machine with the released image (or `--image`) and keeps
   the home volume; `backup <name>` takes a snapshot of it, `--daily` / `--no-daily` sets a schedule, both only after a
