@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.15
 
 - The desktop's Chromium has the ADE Browser extension 0.2.0, so an agent can use a tab you share. Its switches start
   off, the agents' Playwright does not load it, and a file turns it off (README).
