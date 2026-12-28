@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The desktop's Chromium has the ADE Browser extension 0.2.0, so an agent can use a tab you share. Its switches start
+  off, the agents' Playwright does not load it, and a file turns it off (README).
+
 ## 0.1.14
 
 - Computers on Fly.io (PC29): `upgrade <name>` replaces the Machine with the released image (or `--image`) and keeps

@@ -101,6 +101,14 @@ against a sha256 before use (the Gemini CLI, from npm, against the registry's sh
   sync. Its policies (`/etc/chromium/policies/managed/ade-computer.json`) turn off usage reports and the
   default-browser check. Nothing updates it: a new version comes with a new image. **It has no Safe Browsing**: that
   list is Google's, so nothing warns you, or an agent, about a site known to be dangerous.
+- **ADE Browser extension:** already in the desktop's Chromium, so an agent can use a tab you share from its popup. Until
+  you share one an agent can do nothing with it, and its two switches per folder (any site, automation mode) are off.
+  While automation mode is on, the agent acts in this browser, with your sign-ins, without asking. The switches are no
+  wall against an agent on this computer: one that can use the desktop could press them, and one with a shell could
+  change them in Chromium's profile, which is as much its own as yours. The agents' own Playwright sessions do
+  not load it. Chromium connects it to your hub when it starts, if the hub has run its schedules, chat or `bin/work`
+  here and is the only one; otherwise run `bin/browser extension install --chromium` in the hub you want. To turn it off:
+  `mkdir -p ~/.config/ade-computer && touch ~/.config/ade-computer/no-browser-extension`, then restart Chromium.
 - **Coming from a computer before 0.1.9:** Brave's bookmarks, passwords and sign-ins are not moved to Chromium. Export
   them in Brave before you move to the new image. The old profile stays in `~/.config/BraveSoftware`, unused; it holds
   those sign-ins, so delete it when you are done (`rm -rf ~/.config/BraveSoftware`). VS Code's extensions are not moved

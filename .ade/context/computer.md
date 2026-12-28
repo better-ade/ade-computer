@@ -49,7 +49,9 @@ breaking change and needs a new major version.
   sign-in, no key), `chromium` (ungoogled-chromium, the one browser,
   pinned in `image/versions.env`, in `/opt/chromium`; the agents' Playwright finds it through `/opt/ms-playwright`; the
   default for links, through `x-www-browser` and `/etc/xdg/mimeapps.list`;
-  `/etc/chromium/policies/managed/ade-computer.json` turns off its usage reports and its default-browser check), `code`
+  `/etc/chromium/policies/managed/ade-computer.json` turns off its usage reports and its default-browser check; in the
+  image its wrapper loads the pinned ADE Browser extension from `/opt/ade-browser-extension`, in the desktop's own profile
+  only, and registers the one hub's native host), `code`
   (VSCodium, image only), `atril` (Atril, the PDF viewer) and LibreOffice Writer, Calc
   and Impress (`soffice`; no Base, no Java; in the image the defaults for PDFs and for OpenDocument and Microsoft
   Office documents, through `/etc/xdg/mimeapps.list`), and the tools of `image/packages.txt` and `image/versions.env`.
